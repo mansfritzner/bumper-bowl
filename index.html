@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#12072f" />
+    <meta
+      name="description"
+      content="Bumper Bowl: a local 2-4 player 3D bumper car knockout game. Grab the centre boost, bump your rivals out of the bowl and be the last car standing!"
+    />
+    <title>Bumper Bowl</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312072f'/%3E%3Ccircle cx='32' cy='32' r='22' fill='%237c45ff'/%3E%3Ccircle cx='32' cy='32' r='13' fill='%231f8cff'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23ffd23f'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="Bumper Bowl 3D arena"></canvas>
+
+      <!-- In-game HUD -->
+      <div id="hud" class="hud hidden" aria-live="off">
+        <div class="hud-top">
+          <span class="hud-chip">LAST CAR STANDING WINS</span>
+        </div>
+        <div id="hud-badges" class="hud-badges" data-count="2"></div>
+      </div>
+
+      <!-- Countdown overlay -->
+      <div id="countdown" class="countdown hidden" aria-live="assertive">
+        <span class="countdown-kicker">GET READY</span>
+        <span id="countdown-value" class="countdown-value">3</span>
+      </div>
+
+      <!-- Main menu -->
+      <section id="screen-menu" class="overlay menu hidden" aria-label="Main menu">
+        <header class="menu-header">
+          <p class="menu-kicker">LOCAL 2-4 PLAYER KNOCKOUT</p>
+          <h1 class="logo" aria-label="Bumper Bowl">
+            <span class="logo-top">BUMPER</span>
+            <span class="logo-bottom">BOWL</span>
+          </h1>
+          <div class="menu-sub">
+            <p class="menu-tagline">BUMP · BOUNCE · BOOST THROUGH THE CENTRE RING · BE THE LAST CAR IN THE BOWL</p>
+            <div id="mode-select" class="mode-select" role="group" aria-label="Number of players">
+              <span class="mode-label">PLAYERS</span>
+              <button class="mode-btn" type="button" data-count="2" aria-pressed="true">2P</button>
+              <button class="mode-btn" type="button" data-count="3" aria-pressed="false">3P</button>
+              <button class="mode-btn" type="button" data-count="4" aria-pressed="false">4P</button>
+            </div>
+          </div>
+        </header>
+
+        <div class="menu-panel">
+          <div id="menu-player-cards" class="player-cards"></div>
+          <div class="menu-cta">
+            <button id="start-button" class="btn btn-primary" type="button">
+              <span class="btn-label">START MATCH</span>
+              <span class="btn-hint">PRESS ENTER</span>
+            </button>
+          </div>
+        </div>
+
+        <p class="menu-footnote">P1 · WASD &nbsp;•&nbsp; P2 · ARROWS &nbsp;•&nbsp; P3 · IJKL &nbsp;•&nbsp; P4 · NUMPAD &nbsp;•&nbsp; M · MUTE</p>
+      </section>
+
+      <!-- Results -->
+      <section id="screen-results" class="overlay results hidden" aria-label="Match results">
+        <div class="results-card">
+          <span id="results-kicker" class="results-kicker">LAST CAR IN THE BOWL</span>
+          <h2 id="results-title" class="results-title">P1 WINS!</h2>
+          <p id="results-sub" class="results-sub">TANGERINE TAKES THE BOWL</p>
+          <div class="results-actions">
+            <button id="rematch-button" class="btn btn-primary" type="button">
+              <span class="btn-label">REMATCH</span>
+              <span class="btn-hint">PRESS ENTER</span>
+            </button>
+            <button id="menu-button" class="btn btn-secondary" type="button">
+              <span class="btn-label">MAIN MENU</span>
+              <span class="btn-hint">BACK TO TITLE</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sound toggle (always available) -->
+      <button id="sound-toggle" class="sound-toggle" type="button" aria-pressed="false" aria-label="Mute sound">
+        <span class="sound-icon" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </span>
+        <span id="sound-label" class="sound-label">SOUND ON</span>
+      </button>
+
+      <!-- Boot loading screen -->
+      <div id="loading" class="loading">
+        <div class="loading-box">
+          <span class="loading-logo">BUMPER BOWL</span>
+          <span class="loading-text">LOADING THE BOWL...</span>
+          <span class="loading-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        </div>
+      </div>
+
+      <!-- Fatal error fallback -->
+      <div id="fatal" class="fatal hidden" role="alert"></div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
