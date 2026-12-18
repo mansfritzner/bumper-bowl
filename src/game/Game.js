@@ -2,6 +2,7 @@ import { ARENA, clamp } from '../arena/profile.js';
 import { CAR, MATCH, PALETTE, PLAYER_DEFS, SIMULATION } from '../config.js';
 import { Vehicle, HOLD_INPUT } from '../physics/Vehicle.js';
 import { PlayerManager, computeResult } from './PlayerManager.js';
+import { Series } from './Series.js';
 import { GameState, Phase } from './GameState.js';
 
 /**
@@ -17,7 +18,9 @@ export class Game {
     this.ui = ui;
 
     this.players = new PlayerManager(PLAYER_DEFS);
+    this.series = new Series(MATCH.ROUNDS_TO_WIN, this.players.players);
     this.state = new GameState();
+    this.roundOutcome = null;
     this.accumulator = 0;
 
     // Create every car up front (cheap at this scale). Cars outside the
@@ -50,6 +53,8 @@ export class Game {
 
   _enterMenu() {
     this.players.reset();
+    this.series.reset(this.players.players);
+    this.roundOutcome = null;
     this._placeVehiclesForRoster();
     this.state.toMenu();
     this.accumulator = 0;
@@ -72,6 +77,8 @@ export class Game {
   setPlayerCount(count) {
     if (this.state.phase !== Phase.MENU) return;
     if (!this.players.setCount(count)) return;
+    this.series.reset(this.players.players);
+    this.roundOutcome = null;
     this.audio.click();
     this.ui.setRoster(this.players.players, this.players.count);
     this._placeVehiclesForRoster();
@@ -93,11 +100,13 @@ export class Game {
   startMatch() {
     if (this.state.phase !== Phase.MENU && this.state.phase !== Phase.RESULTS) return;
     this.audio.click();
+    this.series.reset(this.players.players);
+    this.roundOutcome = null;
     this.players.reset();
     this._placeVehiclesForRoster();
     this.renderer.resetCars(this.vehicles);
     this.renderer.clearEffects();
-    this.ui.beginMatch(this.players.players);
+    this.ui.beginMatch(this.players.players, this.series.roundNumber);
     this.state.startCountdown();
     this.renderer.setCameraMode('game');
     this._lastTimerText = null;
@@ -169,7 +178,7 @@ export class Game {
         vehicle.step(dt, { throttle: raw.throttle, steer: raw.steer, hold: false });
         if (vehicle.consumeBoost()) this._handleBoost(vehicle);
       } else {
-        // Countdown, finishing and results: keep the car planted.
+        // Countdown, finishing, round break and results: keep the car planted.
         vehicle.step(dt, HOLD_INPUT);
       }
     }
@@ -193,15 +202,17 @@ export class Game {
   _handleStateEvents(events) {
     for (const event of events) {
       if (event.type === 'countdown') {
-        this.ui.showCountdown(event.label, 'count');
+        this.ui.showCountdown(event.label, 'count', this.series.roundNumber);
         this.audio.countdown(event.value);
       } else if (event.type === 'go') {
         this.ui.showCountdown('GO!', 'go');
         this.audio.go();
-      } else if (event.type === 'results') {
+      } else if (event.type === 'roundOver') {
         const finalResult = this._computeResult();
         this.state.result = finalResult;
-        this._showResults(finalResult);
+        this._awardRound(finalResult);
+      } else if (event.type === 'roundBreakOver') {
+        this._startNextRound();
       }
     }
   }
@@ -300,28 +311,88 @@ export class Game {
     return computeResult(this.players.players);
   }
 
-  _showResults(result) {
-    const winner = result.winnerId
-      ? this.players.players.find((p) => p.id === result.winnerId) ?? null
+  /**
+   * Score the finished round. A win awards a round point and shows the round
+   * break banner; the third win ends the series and goes straight to results.
+   * A drawn round awards nothing and replays the same round number.
+   */
+  _awardRound(result) {
+    const players = this.players.players;
+    const outcome = this.series.recordRound(result);
+    this.roundOutcome = outcome;
+    const wins = this.series.winsMap(players);
+    const winner = outcome.winnerId
+      ? players.find((player) => player.id === outcome.winnerId) ?? null
       : null;
-    this.renderer.setCameraMode('results');
-    this.ui.showResults({ winner, isDraw: result.isDraw, players: this.players.players });
 
-    if (result.isDraw) {
-      this.audio.draw();
-    } else {
-      this.audio.win();
-      const vehicle = winner ? this.vehicleById.get(winner.id) : null;
+    this.audio.updateEngines(this.vehicles, false);
+
+    if (outcome.seriesOver) {
+      this.state.endRoundBreak(true);
+      this._showResults({ winner, wins, roundNumber: outcome.roundNumber });
+      return;
+    }
+
+    this.ui.showRoundOver({
+      roundNumber: outcome.roundNumber,
+      winner,
+      isDraw: outcome.isDraw,
+      players,
+      wins,
+    });
+
+    if (winner) {
+      this.audio.roundWin();
+      const vehicle = this.vehicleById.get(winner.id);
       if (vehicle && !vehicle.eliminated) {
         const p = vehicle.getPosition();
         this.renderer.emitBurst(
-          { x: p.x, y: p.y + 1.2, z: p.z },
-          [winner.color, winner.lightColor, PALETTE.yellow, PALETTE.cyan, PALETTE.cream],
-          46,
-          0.8,
-          11,
+          { x: p.x, y: p.y + 1.1, z: p.z },
+          [winner.color, winner.lightColor, PALETTE.yellow, PALETTE.cream],
+          22,
+          0.65,
+          8,
         );
       }
+    } else {
+      this.audio.draw();
+    }
+  }
+
+  /** Reset the bowl for the next round without touching the series score. */
+  _startNextRound() {
+    this.players.reset();
+    this._placeVehiclesForRoster();
+    this.renderer.resetCars(this.vehicles);
+    this.renderer.clearEffects();
+    this.audio.updateEngines(this.vehicles, false);
+    this.state.endRoundBreak(false);
+    this.ui.beginRound(this.series.roundNumber);
+    this._lastTimerText = null;
+    this.accumulator = 0;
+  }
+
+  _showResults({ winner, wins, roundNumber }) {
+    this.renderer.setCameraMode('results');
+    this.ui.showResults({
+      winner,
+      players: this.players.players,
+      wins,
+      target: this.series.target,
+      roundNumber,
+    });
+
+    this.audio.win();
+    const vehicle = winner ? this.vehicleById.get(winner.id) : null;
+    if (vehicle && !vehicle.eliminated) {
+      const p = vehicle.getPosition();
+      this.renderer.emitBurst(
+        { x: p.x, y: p.y + 1.2, z: p.z },
+        [winner.color, winner.lightColor, PALETTE.yellow, PALETTE.cyan, PALETTE.cream],
+        46,
+        0.8,
+        11,
+      );
     }
   }
 
@@ -341,7 +412,16 @@ export class Game {
       playerCount: this.players.count,
       countdownElapsed: this.state.countdownElapsed,
       finishElapsed: this.state.finishElapsed,
+      roundElapsed: this.state.roundElapsed,
       result: this.state.result,
+      roundOutcome: this.roundOutcome,
+      series: {
+        target: this.series.target,
+        round: this.series.roundNumber,
+        wins: this.series.winsMap(this.players.players),
+        roundsPlayed: this.series.roundsPlayed,
+        championId: this.series.championId,
+      },
       countdownStep: this.state.countdownShown,
       players: this.players.players.map((p) => ({
         id: p.id,
@@ -363,7 +443,12 @@ export class Game {
         boostTimer: v.boostTimer,
         boostArmed: v.boostArmed,
       })),
-      matchConfig: { countdownStep: MATCH.COUNTDOWN_STEP, finishDelay: MATCH.FINISH_DELAY },
+      matchConfig: {
+        countdownStep: MATCH.COUNTDOWN_STEP,
+        finishDelay: MATCH.FINISH_DELAY,
+        roundsToWin: MATCH.ROUNDS_TO_WIN,
+        roundBreak: MATCH.ROUND_BREAK,
+      },
     };
   }
 }

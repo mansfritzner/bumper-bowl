@@ -140,7 +140,7 @@ export const CAR = Object.freeze({
  */
 export const BOOST = Object.freeze({
   duration: 1.15,
-  speed: 20,
+  speed: 26,
   kick: 6,
   minSpeed: 20,
   accel: 40,
@@ -155,5 +155,8 @@ export const MATCH = Object.freeze({
   COUNTDOWN_STEP: 0.8,
   COUNTDOWN_STEPS: 3,
   FINISH_DELAY: 0.95,
-  RESULT_DELAY: 0.0,
+  // Series format: first player to win this many rounds takes the match.
+  ROUNDS_TO_WIN: 3,
+  // How long the "ROUND N" result banner stays up before the next countdown.
+  ROUND_BREAK: 2.3,
 });

@@ -1,3 +1,5 @@
+import { MATCH } from '../config.js';
+
 const ARROW_GLYPHS = {
   UP: '▲',
   DOWN: '▼',
@@ -21,6 +23,7 @@ export class UIManager {
     this.allDefs = playerDefs;
     this.players = playerDefs.slice(0, 2);
     this.count = this.players.length;
+    this.roundsToWin = MATCH.ROUNDS_TO_WIN;
     this.handlers = {};
     this.hudBadges = new Map();
     this._countdownTimer = null;
@@ -31,15 +34,21 @@ export class UIManager {
     this.menuCards = $('menu-player-cards');
     this.modeButtons = [...document.querySelectorAll('#mode-select .mode-btn')];
     this.hud = $('hud');
+    this.hudChip = $('hud-chip');
     this.hudBadgesRoot = $('hud-badges');
     this.countdown = $('countdown');
     this.countdownValue = $('countdown-value');
     this.countdownKicker = document.querySelector('.countdown-kicker');
+    this.roundBanner = $('round-banner');
+    this.roundKicker = $('round-kicker');
+    this.roundTitle = $('round-title');
+    this.roundScore = $('round-score');
     this.results = $('screen-results');
     this.resultsCard = this.results.querySelector('.results-card');
     this.resultsKicker = $('results-kicker');
     this.resultsTitle = $('results-title');
     this.resultsSub = $('results-sub');
+    this.resultsScore = $('results-score');
     this.soundToggle = $('sound-toggle');
     this.soundLabel = $('sound-label');
     this.fatal = $('fatal');
@@ -89,6 +98,9 @@ export class UIManager {
     }
     this._buildMenuCards(players);
     this._buildHudBadges(players);
+    // Switching from a taller 4P layout to 2P/3P used to leave the menu scrolled.
+    this.menu.scrollTop = 0;
+    this.menu.scrollLeft = 0;
   }
 
   _buildMenuCards(players) {
@@ -135,11 +147,21 @@ export class UIManager {
       const tag = make('span', 'hud-pc', player.label);
       const meta = make('div', 'hud-meta');
       const name = make('span', 'hud-name', player.name);
+      const sub = make('div', 'hud-sub');
       const status = make('span', 'hud-status', 'ALIVE');
-      meta.append(name, status);
+      const pips = make('span', 'hud-pips');
+      pips.setAttribute('aria-hidden', 'true');
+      const pipEls = [];
+      for (let i = 0; i < this.roundsToWin; i++) {
+        const pip = make('i', 'hud-pip');
+        pips.append(pip);
+        pipEls.push(pip);
+      }
+      sub.append(status, pips);
+      meta.append(name, sub);
       badge.append(tag, meta);
       this.hudBadgesRoot.append(badge);
-      this.hudBadges.set(player.id, { badge, status });
+      this.hudBadges.set(player.id, { badge, status, pips: pipEls });
     }
   }
 
@@ -147,35 +169,73 @@ export class UIManager {
 
   showMenu() {
     this._clearCountdown();
+    this._hideRoundBanner();
     this._hide(this.loading);
     this._hide(this.hud);
     this._hide(this.results);
     this._hide(this.countdown);
     this._show(this.menu);
-    this._resetHud();
+    this._resetHud(1);
   }
 
-  beginMatch() {
+  /** Start a fresh series: clear round wins and show the HUD. */
+  beginMatch(players, round = 1) {
     this._clearCountdown();
+    this._hideRoundBanner();
     this._hide(this.loading);
     this._hide(this.menu);
     this._hide(this.results);
     this._hide(this.countdown);
     this._show(this.hud);
-    this._resetHud();
+    this._resetHud(round);
+    this._setRoundWins({});
   }
 
-  _resetHud() {
+  /** Start the next round of the same series, keeping the round-win pips. */
+  beginRound(round = 1) {
+    this._clearCountdown();
+    this._hideRoundBanner();
+    this._hide(this.loading);
+    this._hide(this.results);
+    this._hide(this.countdown);
+    this._show(this.hud);
+    this._resetHud(round);
+  }
+
+  _resetHud(round = 1) {
     for (const { badge, status } of this.hudBadges.values()) {
       badge.classList.remove('is-out', 'is-winner');
       status.textContent = 'ALIVE';
     }
+    this._updateHudChip(round);
   }
 
-  showCountdown(label, kind = 'count') {
+  _updateHudChip(round) {
+    this.hudChip.textContent = `ROUND ${round} · FIRST TO ${this.roundsToWin} WINS`;
+  }
+
+  /** Fill each player's round-win pips; optionally pop the newly earned one. */
+  _setRoundWins(wins, animateId = null) {
+    for (const [id, entry] of this.hudBadges) {
+      const count = wins[id] ?? 0;
+      entry.pips.forEach((pip, index) => {
+        const wasOn = pip.classList.contains('is-on');
+        const on = index < count;
+        pip.classList.toggle('is-on', on);
+        if (on && !wasOn && animateId === id) {
+          pip.classList.remove('just-won');
+          void pip.offsetWidth;
+          pip.classList.add('just-won');
+        }
+      });
+    }
+  }
+
+  showCountdown(label, kind = 'count', round = 1) {
     window.clearTimeout(this._countdownTimer);
     this._show(this.countdown);
-    this.countdownKicker.textContent = kind === 'go' ? 'SMASH TIME!' : 'GET READY';
+    this.countdownKicker.textContent =
+      kind === 'go' ? 'SMASH TIME!' : round > 1 ? `ROUND ${round} · GET READY` : 'GET READY';
     this.countdownValue.textContent = label;
     this.countdownValue.dataset.kind = kind;
     this.countdownValue.classList.remove('pop');
@@ -208,27 +268,76 @@ export class UIManager {
     entry.status.textContent = 'LAST ONE IN!';
   }
 
-  showResults({ winner = null, isDraw = false }) {
+  /** Show who took the round and the running series score between rounds. */
+  showRoundOver({ roundNumber = 1, winner = null, isDraw = false, players = [], wins = {} }) {
+    this._setRoundWins(wins, winner?.id ?? null);
+    this._updateHudChip(roundNumber);
+
+    const draw = isDraw || !winner;
+    this.roundBanner.style.setProperty('--wc', winner ? winner.color : 'var(--yellow)');
+    this.roundBanner.style.setProperty('--wcl', winner ? winner.lightColor : 'var(--yellow)');
+    this.roundKicker.textContent = `ROUND ${roundNumber}`;
+    if (draw) {
+      this.roundTitle.textContent = 'DRAW!';
+      this.roundScore.textContent = `NOBODY SCORED · REPLAYING ROUND ${roundNumber}`;
+    } else {
+      this.roundTitle.textContent = `${winner.label} TAKES THE ROUND!`;
+      this.roundScore.textContent = this._scoreText(players, wins);
+    }
+
+    this._show(this.roundBanner);
+    this.roundBanner.classList.remove('show');
+    // Force a reflow so the banner animation restarts every round.
+    void this.roundBanner.offsetWidth;
+    this.roundBanner.classList.add('show');
+  }
+
+  showResults({ winner = null, players = [], wins = {}, target = this.roundsToWin, roundNumber = 1 }) {
     this._clearCountdown();
+    this._hideRoundBanner();
     this._hide(this.hud);
     this._hide(this.menu);
     this._hide(this.countdown);
 
-    if (isDraw || !winner) {
+    this.resultsTitle.classList.toggle('is-series', Boolean(winner));
+
+    if (!winner) {
+      // Defensive fallback: a first-to-N series always produces a champion.
       this.resultsCard.style.setProperty('--wc', 'var(--yellow)');
       this.resultsCard.style.setProperty('--wcl', 'var(--yellow)');
       this.resultsKicker.textContent = 'DOUBLE KNOCKOUT';
       this.resultsTitle.textContent = 'DRAW!';
       this.resultsSub.textContent = 'NOBODY KEPT THEIR WHEELS IN THE BOWL';
+      this.resultsScore.replaceChildren();
+      this._hide(this.resultsScore);
     } else {
       this.resultsCard.style.setProperty('--wc', winner.color);
       this.resultsCard.style.setProperty('--wcl', winner.lightColor);
-      this.resultsKicker.textContent = 'LAST CAR IN THE BOWL';
-      this.resultsTitle.textContent = `${winner.label} WINS!`;
+      this.resultsKicker.textContent = `SERIES COMPLETE · FIRST TO ${target}`;
+      this.resultsTitle.textContent = `${winner.label} WINS THE SERIES!`;
       this.resultsSub.textContent = `${winner.name} TAKES THE BOWL`;
+      this._buildScoreChips(players, wins, winner.id);
+      this._show(this.resultsScore);
     }
 
     this._show(this.results);
+  }
+
+  _scoreText(players, wins) {
+    return players.map((player) => `${player.label} ${wins[player.id] ?? 0}`).join(' · ');
+  }
+
+  _buildScoreChips(players, wins, championId) {
+    this.resultsScore.replaceChildren();
+    for (const player of players) {
+      const score = wins[player.id] ?? 0;
+      const chip = make('span', `score-chip${player.id === championId ? ' is-champion' : ''}`);
+      chip.style.setProperty('--pc', player.color);
+      chip.style.setProperty('--pcl', player.lightColor);
+      chip.setAttribute('aria-label', `${player.label} ${score} round wins`);
+      chip.append(make('span', 'score-tag', player.label), make('span', 'score-num', String(score)));
+      this.resultsScore.append(chip);
+    }
   }
 
   setSoundMuted(muted) {
@@ -241,6 +350,7 @@ export class UIManager {
   showFatal(error) {
     const message = error && error.message ? error.message : String(error ?? 'Unknown error');
     this._clearCountdown();
+    this._hideRoundBanner();
     this._hide(this.loading);
     this._hide(this.menu);
     this._hide(this.hud);
@@ -256,6 +366,11 @@ export class UIManager {
     window.clearTimeout(this._countdownTimer);
     this._countdownTimer = null;
     this.countdownValue.classList.remove('pop');
+  }
+
+  _hideRoundBanner() {
+    this.roundBanner.classList.add('hidden');
+    this.roundBanner.classList.remove('show');
   }
 
   _show(el) {

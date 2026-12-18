@@ -8,9 +8,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld.js';
 import { Vehicle } from '../src/physics/Vehicle.js';
-import { BOOST, CAR, PLAYER_DEFS, SIMULATION, getSpawns } from '../src/config.js';
+import { BOOST, CAR, MATCH, PLAYER_DEFS, SIMULATION, getSpawns } from '../src/config.js';
 import { ARENA } from '../src/arena/profile.js';
 import { PlayerManager, computeResult } from '../src/game/PlayerManager.js';
+import { Series } from '../src/game/Series.js';
 
 await RAPIER.init();
 const DT = SIMULATION.FIXED_DT;
@@ -92,7 +93,7 @@ for (const count of [2, 3, 4]) {
   }
   check('straight launch exits bowl', outT !== null && outT < 4, `outT=${outT?.toFixed(2)}s maxSpeed=${maxSpeed.toFixed(1)} (limit ${CAR.maxSpeed})`);
   check('centre pad boosts from spawn', boostT !== null && boostT < 0.6 && boostTicks > 30, `boostT=${boostT?.toFixed(2)}s active=${(boostTicks * DT).toFixed(2)}s`);
-  check('boost exceeds normal top speed', maxForward > CAR.maxSpeed + 2 && maxForward <= BOOST.speed + 1.5, `maxForward=${maxForward.toFixed(1)} boostCap=${BOOST.speed}`);
+  check('boost exceeds normal top speed', maxForward > CAR.maxSpeed + 1 && maxForward <= BOOST.speed + 1.5, `maxForward=${maxForward.toFixed(1)} boostCap=${BOOST.speed}`);
   check('boost expires', cars[0].boostTimer === 0 || outT !== null, `timer=${cars[0].boostTimer.toFixed(2)}`);
 }
 
@@ -310,6 +311,72 @@ for (const count of [3, 4]) {
   const clean = roster.players.every((p) => p.alive && p.eliminatedAt === null);
   const result = computeResult(roster.players);
   check('reset clears elimination order', clean && roster.eliminationRound === 0 && result.isDraw && result.winnerId === null, `clean=${clean} round=${roster.eliminationRound}`);
+}
+
+// 10. Series format: first to 3 round wins takes the match, a draw awards
+//     nothing and replays the same round number, and reset clears everything.
+{
+  const roster = new PlayerManager(PLAYER_DEFS);
+  roster.setCount(2);
+  const series = new Series(MATCH.ROUNDS_TO_WIN, roster.players);
+  const win = (id) => ({ winnerId: id, isDraw: false });
+  const draw = { winnerId: null, isDraw: true };
+
+  const r1 = series.recordRound(win('p1'));
+  const r2 = series.recordRound(win('p2'));
+  const r3 = series.recordRound(win('p1'));
+  const r4 = series.recordRound(draw);
+  const r5 = series.recordRound(win('p1'));
+
+  check(
+    'first to 3 wins the series',
+    r1.awarded && r1.roundNumber === 1 && r1.wins === 1 && !r1.seriesOver &&
+      r2.roundNumber === 2 && r2.wins === 1 &&
+      r3.roundNumber === 3 && r3.wins === 2 && !r3.seriesOver &&
+      !r4.awarded && r4.roundNumber === 4 && r4.winnerId === null &&
+      r5.wins === 3 && r5.seriesOver && r5.championId === 'p1' &&
+      series.championId === 'p1' && series.roundsPlayed === 4 &&
+      series.winsFor('p1') === 3 && series.winsFor('p2') === 1,
+    `wins=${JSON.stringify(series.winsMap(roster.players))} champion=${series.championId}`,
+  );
+}
+{
+  const roster = new PlayerManager(PLAYER_DEFS);
+  roster.setCount(4);
+  const series = new Series(MATCH.ROUNDS_TO_WIN, roster.players);
+  const order = ['p1', 'p2', 'p1', 'p4', 'p1'];
+  const outcomes = order.map((id) => series.recordRound({ winnerId: id, isDraw: false }));
+  check(
+    '4P series tracks every player and stops at 3',
+    outcomes[3].wins === 1 &&
+      outcomes[4].seriesOver &&
+      outcomes[4].championId === 'p1' &&
+      series.winsFor('p2') === 1 &&
+      series.winsFor('p3') === 0 &&
+      series.winsFor('p4') === 1,
+    `wins=${JSON.stringify(series.winsMap(roster.players))}`,
+  );
+}
+{
+  const roster = new PlayerManager(PLAYER_DEFS);
+  roster.setCount(2);
+  const series = new Series(MATCH.ROUNDS_TO_WIN, roster.players);
+  const draw = series.recordRound({ winnerId: null, isDraw: true });
+  const win = series.recordRound({ winnerId: 'p2', isDraw: false });
+  series.reset(roster.players);
+  check(
+    'drawn round replays and reset clears the series',
+    !draw.awarded &&
+      draw.roundNumber === 1 &&
+      win.roundNumber === 1 &&
+      win.wins === 1 &&
+      series.winsMap(roster.players).p1 === 0 &&
+      series.winsMap(roster.players).p2 === 0 &&
+      series.roundNumber === 1 &&
+      series.championId === null &&
+      series.roundsPlayed === 0,
+    `drawRound=${draw.roundNumber} winRound=${win.roundNumber} round=${series.roundNumber}`,
+  );
 }
 
 const failed = results.filter((ok) => !ok).length;

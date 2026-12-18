@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#12072f" />
     <meta
       name="description"
-      content="Bumper Bowl: a local 2-4 player 3D bumper car knockout game. Grab the centre boost, bump your rivals out of the bowl and be the last car standing!"
+      content="Bumper Bowl: a local 2-4 player 3D bumper car knockout series. Grab the centre boost, bump your rivals out of the bowl and be the first to 3 round wins!"
     />
     <title>Bumper Bowl</title>
     <link
@@ -21,7 +21,7 @@
       <!-- In-game HUD -->
       <div id="hud" class="hud hidden" aria-live="off">
         <div class="hud-top">
-          <span class="hud-chip">LAST CAR STANDING WINS</span>
+          <span id="hud-chip" class="hud-chip">ROUND 1 · FIRST TO 3 WINS</span>
         </div>
         <div id="hud-badges" class="hud-badges" data-count="2"></div>
       </div>
@@ -30,6 +30,13 @@
       <div id="countdown" class="countdown hidden" aria-live="assertive">
         <span class="countdown-kicker">GET READY</span>
         <span id="countdown-value" class="countdown-value">3</span>
+      </div>
+
+      <!-- Between-rounds banner -->
+      <div id="round-banner" class="round-banner hidden" aria-live="polite">
+        <span id="round-kicker" class="round-kicker">ROUND 1</span>
+        <span id="round-title" class="round-title">P1 TAKES THE ROUND!</span>
+        <span id="round-score" class="round-score">P1 1 · P2 0</span>
       </div>
 
       <!-- Main menu -->
@@ -41,7 +48,7 @@
             <span class="logo-bottom">BOWL</span>
           </h1>
           <div class="menu-sub">
-            <p class="menu-tagline">BUMP · BOUNCE · BOOST THROUGH THE CENTRE RING · BE THE LAST CAR IN THE BOWL</p>
+            <p class="menu-tagline">BUMP · BOUNCE · BOOST THROUGH THE CENTRE RING · FIRST TO 3 ROUNDS WINS</p>
             <div id="mode-select" class="mode-select" role="group" aria-label="Number of players">
               <span class="mode-label">PLAYERS</span>
               <button class="mode-btn" type="button" data-count="2" aria-pressed="true">2P</button>
@@ -67,8 +74,9 @@
       <!-- Results -->
       <section id="screen-results" class="overlay results hidden" aria-label="Match results">
         <div class="results-card">
-          <span id="results-kicker" class="results-kicker">LAST CAR IN THE BOWL</span>
-          <h2 id="results-title" class="results-title">P1 WINS!</h2>
+          <span id="results-kicker" class="results-kicker">SERIES COMPLETE · FIRST TO 3</span>
+          <h2 id="results-title" class="results-title is-series">P1 WINS THE SERIES!</h2>
+          <div id="results-score" class="results-score" aria-label="Round wins"></div>
           <p id="results-sub" class="results-sub">TANGERINE TAKES THE BOWL</p>
           <div class="results-actions">
             <button id="rematch-button" class="btn btn-primary" type="button">

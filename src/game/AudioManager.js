@@ -142,6 +142,15 @@ export class AudioManager {
     this._noise(0.6, 0.12, 'bandpass', 1300, 0.8, 0, 180);
   }
 
+  /** Short three-note rise between rounds (the full fanfare is saved for the series). */
+  roundWin() {
+    const notes = [523.25, 659.25, 783.99];
+    notes.forEach((freq, i) => {
+      this._tone('square', freq, 0.13, 0.065, i * 0.075);
+      this._tone('triangle', freq, 0.16, 0.075, i * 0.075);
+    });
+  }
+
   win() {
     const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
     notes.forEach((freq, i) => {

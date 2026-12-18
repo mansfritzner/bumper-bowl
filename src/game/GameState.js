@@ -5,14 +5,20 @@ export const Phase = Object.freeze({
   COUNTDOWN: 'countdown',
   PLAYING: 'playing',
   FINISHING: 'finishing',
+  ROUND_OVER: 'round-over',
   RESULTS: 'results',
 });
 
 /**
- * Pure match state machine. It emits simple events while ticking:
+ * Pure round/series state machine. One round runs
+ * countdown -> playing -> finishing -> round-over; the round-over beat either
+ * leads into the next round's countdown or into the series results.
+ *
+ * It emits simple events while ticking:
  *   { type: 'countdown', value: 3|2|1, label: '3' }
  *   { type: 'go' }
- *   { type: 'results', result }
+ *   { type: 'roundOver' }       // finishing beat done, round result is final
+ *   { type: 'roundBreakOver' }  // interstitial done: next round or results
  */
 export class GameState {
   constructor() {
@@ -20,6 +26,7 @@ export class GameState {
     this.countdownElapsed = 0;
     this.countdownShown = -1;
     this.finishElapsed = 0;
+    this.roundElapsed = 0;
     this.result = null;
   }
 
@@ -39,6 +46,7 @@ export class GameState {
     this.countdownElapsed = 0;
     this.countdownShown = -1;
     this.finishElapsed = 0;
+    this.roundElapsed = 0;
   }
 
   /**
@@ -50,6 +58,16 @@ export class GameState {
     this.result = result;
     this.phase = Phase.FINISHING;
     this.finishElapsed = 0;
+  }
+
+  /**
+   * Leave the round break.
+   * @param {boolean} toResults true to show the series results, false for the next round
+   */
+  endRoundBreak(toResults) {
+    if (this.phase !== Phase.ROUND_OVER) return;
+    this.phase = toResults ? Phase.RESULTS : Phase.COUNTDOWN;
+    this._resetTimers();
   }
 
   tick(dt) {
@@ -73,9 +91,15 @@ export class GameState {
       }
     } else if (this.phase === Phase.FINISHING) {
       this.finishElapsed += dt;
-      if (this.finishElapsed >= MATCH.FINISH_DELAY + MATCH.RESULT_DELAY) {
-        this.phase = Phase.RESULTS;
-        events.push({ type: 'results', result: this.result });
+      if (this.finishElapsed >= MATCH.FINISH_DELAY) {
+        this.phase = Phase.ROUND_OVER;
+        this.roundElapsed = 0;
+        events.push({ type: 'roundOver' });
+      }
+    } else if (this.phase === Phase.ROUND_OVER) {
+      this.roundElapsed += dt;
+      if (this.roundElapsed >= MATCH.ROUND_BREAK) {
+        events.push({ type: 'roundBreakOver' });
       }
     }
 
