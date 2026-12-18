@@ -6,15 +6,26 @@
  * a browser. Requires Rapier's WASM build, which is why it runs async.
  */
 import RAPIER from '@dimforge/rapier3d-compat';
+import * as THREE from 'three';
 import { PhysicsWorld } from '../src/physics/PhysicsWorld.js';
 import { Vehicle } from '../src/physics/Vehicle.js';
-import { BOOST, CAR, MATCH, PLAYER_DEFS, SIMULATION, getSpawns } from '../src/config.js';
+import { BOOST, CAR, GAME_FEEL, MATCH, PLAYER_DEFS, SIMULATION, getSpawns } from '../src/config.js';
 import { ARENA } from '../src/arena/profile.js';
 import { PlayerManager, computeResult } from '../src/game/PlayerManager.js';
 import { Series } from '../src/game/Series.js';
 import { Settings, SETTINGS_KEY } from '../src/game/Settings.js';
 import { InputManager } from '../src/game/InputManager.js';
 import { AIDriver } from '../src/game/AIDriver.js';
+import { TimeFeel } from '../src/game/TimeFeel.js';
+import {
+  MusicPlayer,
+  MUSIC_STAGE,
+  MUSIC_STEPS,
+  musicEventsForStep,
+  musicStageForAlive,
+} from '../src/game/MusicPlayer.js';
+import { IMPACT_FX, impactFeedback } from '../src/game/ImpactFeedback.js';
+import { CameraRig } from '../src/rendering/CameraRig.js';
 
 await RAPIER.init();
 const DT = SIMULATION.FIXED_DT;
@@ -848,6 +859,277 @@ function runAIScenario({
     'AI is beatable by an aggressive human-style pursuer',
     humanWins >= 1,
     `humanWins=${humanWins}/2 aiOutAt=${detail.join('/')}`,
+  );
+}
+
+// ---- Game feel: time scale, camera, music, impact feedback --------------
+
+{
+  const feel = new TimeFeel();
+  const restScale = feel.update(1 / 60);
+  feel.triggerKnockout();
+  let hitstopFrames = 0;
+  let slowFrames = 0;
+  let minScale = 1;
+  let recoveredAt = null;
+  for (let i = 0; i < 120; i++) {
+    const scale = feel.update(1 / 60);
+    if (scale === 0) hitstopFrames += 1;
+    else if (scale < 0.999) {
+      slowFrames += 1;
+      minScale = Math.min(minScale, scale);
+    }
+    if (recoveredAt === null && scale === 1 && i > 0) recoveredAt = (i + 1) / 60;
+  }
+  check(
+    'winning knockout hit-stop then slow-mo eases back to normal speed',
+    restScale === 1 &&
+      hitstopFrames >= 5 &&
+      hitstopFrames <= 7 &&
+      slowFrames >= 20 &&
+      minScale <= 0.34 &&
+      minScale >= 0.3 &&
+      recoveredAt !== null &&
+      recoveredAt > 0.45 &&
+      recoveredAt < 0.65 &&
+      feel.scale === 1,
+    `hitstop=${hitstopFrames}f slowmo=${slowFrames}f min=${minScale.toFixed(2)} recovered=${recoveredAt?.toFixed(2)}s`,
+  );
+}
+
+{
+  const stages = [
+    musicStageForAlive(4),
+    musicStageForAlive(5),
+    musicStageForAlive(3),
+    musicStageForAlive(2),
+    musicStageForAlive(1),
+  ];
+  const stageOk =
+    stages[0] === MUSIC_STAGE.BASS &&
+    stages[1] === MUSIC_STAGE.BASS &&
+    stages[2] === MUSIC_STAGE.ARP &&
+    stages[3] === MUSIC_STAGE.DUEL &&
+    stages[4] === MUSIC_STAGE.DUEL;
+
+  const counts = [MUSIC_STAGE.BASS, MUSIC_STAGE.ARP, MUSIC_STAGE.DUEL].map((stage) => {
+    let bass = 0;
+    let arp = 0;
+    for (let step = 0; step < MUSIC_STEPS; step++) {
+      for (const event of musicEventsForStep(step, stage)) {
+        if (event.voice === 'bass') bass += 1;
+        else arp += 1;
+      }
+    }
+    return { bass, arp };
+  });
+  const layersOk =
+    counts[0].bass > 0 &&
+    counts[0].arp === 0 &&
+    counts[1].bass === counts[0].bass &&
+    counts[1].arp === 8 &&
+    counts[2].bass === counts[0].bass &&
+    counts[2].arp === 16 &&
+    counts[2].arp > counts[1].arp;
+
+  // Minimal Web Audio fake for the scheduler.
+  const makeParam = (value = 0) => ({
+    value,
+    setValueAtTime(v) {
+      this.value = v;
+      return this;
+    },
+    exponentialRampToValueAtTime(v) {
+      this.value = v;
+      return this;
+    },
+    setTargetAtTime(v) {
+      this.value = v;
+      return this;
+    },
+    cancelScheduledValues() {
+      return this;
+    },
+  });
+  const makeNode = () => ({ connect(dest) { return dest; } });
+  const fakeCtx = {
+    currentTime: 0,
+    oscillators: [],
+    createGain() {
+      const node = makeNode();
+      node.gain = makeParam(1);
+      return node;
+    },
+    createOscillator() {
+      const node = makeNode();
+      node.type = 'sine';
+      node.frequency = makeParam(440);
+      node.startTime = null;
+      node.stopTime = null;
+      node.start = (t) => { node.startTime = t; };
+      node.stop = (t) => { node.stopTime = t; };
+      fakeCtx.oscillators.push(node);
+      return node;
+    },
+    createBiquadFilter() {
+      const node = makeNode();
+      node.type = 'lowpass';
+      node.frequency = makeParam(350);
+      node.Q = makeParam(1);
+      return node;
+    },
+  };
+  const destination = makeNode();
+  const music = new MusicPlayer(fakeCtx, destination);
+  const runFor = (seconds) => {
+    const frames = Math.round(seconds * 60);
+    for (let i = 0; i < frames; i++) {
+      fakeCtx.currentTime += 1 / 60;
+      music.update();
+    }
+  };
+  const activeGain = () => music.out.gain.value;
+
+  music.setStage(MUSIC_STAGE.BASS);
+  music.setActive(true);
+  runFor(2);
+  const bassOsc = fakeCtx.oscillators.length;
+  const bassHasArp = fakeCtx.oscillators.some((o) => o.type === 'square');
+  const gainOn = activeGain();
+
+  fakeCtx.oscillators.length = 0;
+  music.setStage(MUSIC_STAGE.ARP);
+  runFor(2);
+  const arpOsc = fakeCtx.oscillators.length;
+  const slowArps = fakeCtx.oscillators.filter((o) => o.type === 'square').length;
+
+  fakeCtx.oscillators.length = 0;
+  music.setStage(MUSIC_STAGE.DUEL);
+  runFor(2);
+  const duelOsc = fakeCtx.oscillators.length;
+  const fastArps = fakeCtx.oscillators.filter((o) => o.type === 'square').length;
+
+  music.setActive(false);
+  const gainOff = activeGain();
+  fakeCtx.oscillators.length = 0;
+  runFor(1);
+  const silentAfterStop = fakeCtx.oscillators.length === 0 && music.active === false;
+
+  check(
+    'dynamic music layers bassline, slow arpeggio and fast duel arpeggio',
+    stageOk &&
+      layersOk &&
+      gainOn > 0.2 &&
+      gainOff === 0 &&
+      bassOsc > 0 &&
+      !bassHasArp &&
+      arpOsc > bassOsc &&
+      slowArps > 0 &&
+      duelOsc > arpOsc &&
+      fastArps > slowArps &&
+      silentAfterStop,
+    `stage=${stages.join('/')} loops=${counts.map((c) => `${c.bass}b+${c.arp}a`).join(' ')} osc=${bassOsc}/${arpOsc}/${duelOsc} arps=${slowArps}/${fastArps}`,
+  );
+}
+
+{
+  const quiet = impactFeedback(1.5, { x: 2, y: 2, z: 0 });
+  const tap = impactFeedback(4.5, { x: 2, y: 2, z: 0 });
+  const centerHeavy = impactFeedback(30, { x: 2, y: 2, z: 0 });
+  const rimLight = impactFeedback(4.5, { x: 14, y: 5, z: 0 });
+  const rimHeavy = impactFeedback(30, { x: 14, y: 5, z: 0 });
+  const kinds = rimHeavy?.bursts.map((b) => b.kind).join(',');
+  const lip = rimHeavy?.bursts.find((b) => b.kind === 'rimLip')?.point;
+  const lipRadius = lip ? Math.hypot(lip.x, lip.z) : 0;
+  const rimBurstCount = rimHeavy?.bursts.reduce((sum, b) => sum + b.count, 0) ?? 0;
+  const centerBurstCount = centerHeavy?.bursts.reduce((sum, b) => sum + b.count, 0) ?? 0;
+
+  check(
+    'impact feedback scales with relative speed and adds burst layers on rim hits',
+    quiet === null &&
+      tap !== null &&
+      tap.bursts.length === 0 &&
+      centerHeavy !== null &&
+      centerHeavy.nearRim === false &&
+      centerHeavy.bursts.length === 1 &&
+      rimHeavy !== null &&
+      rimHeavy.nearRim === true &&
+      centerHeavy.strength > tap.strength &&
+      rimHeavy.bursts.length === 3 &&
+      kinds === 'hit,rimContact,rimLip' &&
+      Math.abs(lipRadius - ARENA.R_CREST) < 0.01 &&
+      lip.y > ARENA.H_CREST &&
+      rimLight !== null &&
+      rimLight.nearRim === true &&
+      rimLight.bursts.some((b) => b.kind === 'rimLip') &&
+      rimBurstCount > centerBurstCount &&
+      rimHeavy.shake > centerHeavy.shake,
+    `kinds=${kinds} particles=${centerBurstCount}->${rimBurstCount} lipR=${lipRadius.toFixed(2)} rimRadius=${IMPACT_FX.RIM_RADIUS}`,
+  );
+}
+
+{
+  const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 420);
+  const rig = new CameraRig(camera);
+  const winner = { x: 8, y: 2.5, z: -3 };
+  rig.setMode('results');
+  const tick = (frames, cars = [], targetWinner = winner) => {
+    for (let i = 0; i < frames; i++) rig.update(1 / 60, 16 / 9, cars, targetWinner);
+  };
+  tick(120);
+  const angle0 = Math.atan2(rig.pos.x - rig.target.x, rig.pos.z - rig.target.z);
+  const radius0 = Math.hypot(rig.pos.x - rig.target.x, rig.pos.z - rig.target.z);
+  const target0 = { x: rig.target.x, z: rig.target.z };
+  tick(90); // 1.5 seconds
+  const angle1 = Math.atan2(rig.pos.x - rig.target.x, rig.pos.z - rig.target.z);
+  const radius1 = Math.hypot(rig.pos.x - rig.target.x, rig.pos.z - rig.target.z);
+  let orbitDelta = angle1 - angle0;
+  while (orbitDelta > Math.PI) orbitDelta -= Math.PI * 2;
+  while (orbitDelta < -Math.PI) orbitDelta += Math.PI * 2;
+  const expectedOrbit = GAME_FEEL.RESULTS_ORBIT_SPEED * 1.5;
+
+  const camera2 = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 420);
+  const rig2 = new CameraRig(camera2);
+  rig2.setMode('game');
+  const winnerCar = { eliminated: false, getPosition: () => ({ x: 0, y: 1.5, z: 0 }) };
+  const faller = { id: 'p2', eliminated: true, getPosition: () => ({ x: 14, y: 5.2, z: 0 }) };
+  for (let i = 0; i < 120; i++) rig2.update(1 / 60, 16 / 9, [winnerCar, faller]);
+  const baseDist = rig2.pos.distanceTo(rig2.target);
+  const baseFov = rig2.fov;
+  const baseTargetX = rig2.target.x;
+  rig2.focusOn(faller, GAME_FEEL.KNOCKOUT_ZOOM);
+  let maxFocus = 0;
+  let minDist = Infinity;
+  let minFov = Infinity;
+  let maxTargetX = baseTargetX;
+  const focusFrames = Math.round(GAME_FEEL.KNOCKOUT_ZOOM * 60) + 6;
+  for (let i = 0; i < focusFrames; i++) {
+    rig2.update(1 / 60, 16 / 9, [winnerCar, faller]);
+    maxFocus = Math.max(maxFocus, rig2._focusStrength);
+    minDist = Math.min(minDist, rig2.pos.distanceTo(rig2.target));
+    minFov = Math.min(minFov, rig2.fov);
+    maxTargetX = Math.max(maxTargetX, rig2.target.x);
+  }
+  const focusReleased = rig2.focusVehicle === null && rig2._focusStrength === 0;
+  for (let i = 0; i < 120; i++) rig2.update(1 / 60, 16 / 9, [winnerCar, faller]);
+  const settledDist = rig2.pos.distanceTo(rig2.target);
+  const settledTargetX = rig2.target.x;
+
+  check(
+    'results camera orbits continuously around bowl/champion and knockout zoom pushes in then releases',
+    Math.abs(orbitDelta - expectedOrbit) < 0.25 &&
+      Math.abs(radius1 - radius0) < 2 &&
+      radius0 > 20 &&
+      Math.abs(target0.x - winner.x * 0.35) < 1 &&
+      Math.abs(target0.z - winner.z * 0.35) < 1 &&
+      maxFocus > 0.85 &&
+      minDist < baseDist * 0.84 &&
+      minFov < baseFov - 1.5 &&
+      maxTargetX > baseTargetX + 5 &&
+      focusReleased &&
+      Math.abs(settledDist - baseDist) < 2 &&
+      Math.abs(settledTargetX - baseTargetX) < 1.5,
+    `orbit=${orbitDelta.toFixed(2)}rad/${expectedOrbit.toFixed(2)} r=${radius0.toFixed(1)} zoom=${(minDist / baseDist).toFixed(2)}x fov=${baseFov.toFixed(1)}->${minFov.toFixed(1)} targetX=${baseTargetX.toFixed(1)}->${maxTargetX.toFixed(1)}`,
   );
 }
 

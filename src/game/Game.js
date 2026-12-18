@@ -1,11 +1,13 @@
-import { ARENA, clamp } from '../arena/profile.js';
-import { CAR, MATCH, PALETTE, PLAYER_DEFS, SIMULATION } from '../config.js';
+import { ARENA } from '../arena/profile.js';
+import { CAR, GAME_FEEL, MATCH, PALETTE, PLAYER_DEFS, SIMULATION } from '../config.js';
 import { Vehicle, HOLD_INPUT } from '../physics/Vehicle.js';
 import { PlayerManager, computeResult } from './PlayerManager.js';
 import { Series } from './Series.js';
 import { GameState, Phase } from './GameState.js';
 import { AIDriver } from './AIDriver.js';
 import { Settings } from './Settings.js';
+import { TimeFeel } from './TimeFeel.js';
+import { impactFeedback, clampToRim } from './ImpactFeedback.js';
 
 /**
  * Match orchestrator. Connects input, physics, rendering, audio and UI while
@@ -27,6 +29,7 @@ export class Game {
     this.roundOutcome = null;
     this.accumulator = 0;
     this._aiRound = 0;
+    this.timeFeel = new TimeFeel();
 
     // Create every car up front (cheap at this scale). Cars outside the
     // selected roster are parked out of sight with their colliders off.
@@ -67,6 +70,7 @@ export class Game {
     this._placeVehiclesForRoster();
     this.state.toMenu();
     this.accumulator = 0;
+    this.timeFeel.reset();
     this.renderer.resetCars(this.vehicles);
     this.renderer.clearEffects();
     this.renderer.setCameraMode('menu');
@@ -95,6 +99,7 @@ export class Game {
     this._placeVehiclesForRoster();
     this.renderer.resetCars(this.vehicles);
     this.renderer.clearEffects();
+    this.timeFeel.reset();
   }
 
   /** Backwards-compatible alias for count-based callers (2/3/4 players). */
@@ -124,6 +129,7 @@ export class Game {
     this._placeVehiclesForRoster();
     this.renderer.resetCars(this.vehicles);
     this.renderer.clearEffects();
+    this.timeFeel.reset();
     this.ui.beginMatch(this.players.players, this.series.roundNumber);
     this.state.startCountdown();
     this.renderer.setCameraMode('game');
@@ -155,15 +161,29 @@ export class Game {
     }
     this._handleGlobalKeys();
 
-    this.accumulator += dt;
-    let steps = 0;
-    while (this.accumulator >= SIMULATION.FIXED_DT && steps < SIMULATION.MAX_STEPS_PER_FRAME) {
-      this.fixedUpdate(SIMULATION.FIXED_DT);
-      this.accumulator -= SIMULATION.FIXED_DT;
-      steps++;
-    }
-    if (steps === SIMULATION.MAX_STEPS_PER_FRAME) {
-      this.accumulator = Math.min(this.accumulator, SIMULATION.FIXED_DT);
+    // Real-time presentation clock: 0 during hit-stop, <1 during slow-mo.
+    const timeScale = this.timeFeel.update(dt);
+    if (timeScale > 0) {
+      this.accumulator += dt * timeScale;
+      let steps = 0;
+      let hitStopped = false;
+      while (this.accumulator >= SIMULATION.FIXED_DT && steps < SIMULATION.MAX_STEPS_PER_FRAME) {
+        this.fixedUpdate(SIMULATION.FIXED_DT);
+        this.accumulator -= SIMULATION.FIXED_DT;
+        steps++;
+        if (this.timeFeel.hitstopRemaining > 0) {
+          // A winning knockout just fired: freeze on this simulation step and
+          // drop any leftover accumulator instead of catching up.
+          hitStopped = true;
+          this.accumulator = 0;
+          break;
+        }
+      }
+      if (steps === SIMULATION.MAX_STEPS_PER_FRAME && !hitStopped) {
+        this.accumulator = Math.min(this.accumulator, SIMULATION.FIXED_DT);
+      }
+    } else {
+      this.accumulator = 0;
     }
 
     const phase = this.state.phase;
@@ -175,6 +195,7 @@ export class Game {
     });
 
     this.audio.updateEngines(this.vehicles, phase === Phase.PLAYING);
+    this.audio.updateMusic(phase === Phase.PLAYING, this.players.alivePlayers().length);
     this.input.endFrame();
   }
 
@@ -298,19 +319,19 @@ export class Game {
       const impact = this.physics.resolveCarImpact(a, b, CAR.bumperRestitution);
       if (!impact) continue;
 
-      const strength = clamp((impact.approach - 3) / 34, 0, 1.15);
-      if (impact.approach > 2.5) {
-        this.audio.hit(strength);
-        this.renderer.addShake(0.1 + strength * 0.58);
-        if (impact.approach > 6) {
-          this.renderer.emitBurst(
-            impact.point,
-            [PALETTE.yellow, PALETTE.cream, a.player.lightColor, b.player.lightColor],
-            6 + Math.round(strength * 12),
-            clamp(strength, 0, 1),
-            4,
-          );
-        }
+      const feedback = impactFeedback(impact.approach, impact.point);
+      if (!feedback) continue;
+
+      this.audio.hit(feedback.strength);
+      this.renderer.addShake(feedback.shake);
+      for (const burst of feedback.bursts) {
+        const palette =
+          burst.kind === 'hit'
+            ? [PALETTE.yellow, PALETTE.cream, a.player.lightColor, b.player.lightColor]
+            : burst.kind === 'rimContact'
+              ? [PALETTE.yellow, PALETTE.cyan, a.player.lightColor, b.player.lightColor]
+              : [PALETTE.yellow, '#ff8a1f', PALETTE.cream, PALETTE.cyan];
+        this.renderer.emitBurst(burst.point, palette, burst.count, burst.power, burst.upward);
       }
     }
   }
@@ -348,6 +369,16 @@ export class Game {
         0.85,
         8,
       );
+      // Extra hazard spark burst on the rim lip above the exit point.
+      if (Math.hypot(pos.x, pos.z) > 1) {
+        this.renderer.emitBurst(
+          clampToRim(pos, ARENA.R_CREST, 0.2),
+          [PALETTE.yellow, '#ff8a1f', PALETTE.cyan, PALETTE.cream],
+          14,
+          0.7,
+          8,
+        );
+      }
     }
 
     if (this.state.phase === Phase.PLAYING) {
@@ -357,10 +388,26 @@ export class Game {
         this.state.declareResult(result);
         // Provisional: the last car in could still slide out during the
         // finishing beat. It only becomes the winner once results are shown.
-        if (result.winnerId) this.ui.markLastOne(result.winnerId);
+        if (result.winnerId) {
+          this.ui.markLastOne(result.winnerId);
+          this._triggerWinningKnockout(result, newlyOut);
+        }
         this.audio.updateEngines(this.vehicles, false);
       }
     }
+  }
+
+  /**
+   * Winning knockout game feel: brief hit-stop + slow motion (TimeFeel) and
+   * a short camera push-in on the car that just fell out of the bowl.
+   */
+  _triggerWinningKnockout(result, newlyOut) {
+    const faller = newlyOut.find(({ player }) => player.id !== result.winnerId);
+    if (faller) {
+      const vehicle = this.vehicles[faller.index];
+      this.renderer.focusKnockout(vehicle, GAME_FEEL.KNOCKOUT_ZOOM);
+    }
+    this.timeFeel.triggerKnockout();
   }
 
   /** Result based on who is still in the bowl right now. */
@@ -424,6 +471,7 @@ export class Game {
     this.renderer.resetCars(this.vehicles);
     this.renderer.clearEffects();
     this.audio.updateEngines(this.vehicles, false);
+    this.timeFeel.reset();
     this.state.endRoundBreak(false);
     this.ui.beginRound(this.series.roundNumber);
     this._lastTimerText = null;
@@ -476,6 +524,13 @@ export class Game {
       roundElapsed: this.state.roundElapsed,
       result: this.state.result,
       roundOutcome: this.roundOutcome,
+      feel: {
+        hitstop: this.timeFeel.hitstopRemaining,
+        slowmo: this.timeFeel.slowmoRemaining,
+        timeScale: this.timeFeel.scale,
+      },
+      music: this.audio.getMusicState?.() ?? null,
+      camera: this.renderer.getDebugState?.() ?? null,
       series: {
         target: this.series.target,
         round: this.series.roundNumber,

@@ -4,6 +4,7 @@ import { createEnvironment } from './Environment.js';
 import { createCarView, resetCarView, updateCarView } from './CarView.js';
 import { Effects } from './Effects.js';
 import { CameraRig } from './CameraRig.js';
+import { GAME_FEEL } from '../config.js';
 
 /**
  * Owns the Three.js scene and turns physics/game state into pixels.
@@ -89,12 +90,30 @@ export class GameRenderer {
       view.root.visible = vehicle.active !== false;
     }
     this.cameraRig.trauma = 0;
+    this.cameraRig.clearFocus();
   }
 
   /** Juice for grabbing the centre boost: pad flash + subtle FOV punch. */
   pulseBoost() {
     this.arena.userData.pulse?.(1);
     this.cameraRig.addFovKick(3.4);
+  }
+
+  /** Brief push-in on the car that just fell for the winning knockout. */
+  focusKnockout(vehicle, duration = GAME_FEEL.KNOCKOUT_ZOOM) {
+    this.cameraRig.focusOn(vehicle, duration);
+  }
+
+  getDebugState() {
+    return {
+      mode: this.cameraRig.mode,
+      focus: this.cameraRig.focusVehicle?.id ?? null,
+      focusStrength: this.cameraRig._focusStrength,
+      time: this.cameraRig.time,
+      pos: this.cameraRig.pos.toArray(),
+      target: this.cameraRig.target.toArray(),
+      fov: this.cameraRig.fov,
+    };
   }
 
   resize() {

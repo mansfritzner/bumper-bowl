@@ -383,7 +383,8 @@ export class UIManager {
   setSoundMuted(muted) {
     this.soundToggle.classList.toggle('is-muted', muted);
     this.soundToggle.setAttribute('aria-pressed', String(muted));
-    this.soundToggle.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+    this.soundToggle.setAttribute('aria-label', muted ? 'Unmute sound and music' : 'Mute sound and music');
+    this.soundToggle.title = muted ? 'Unmute sound & music (M)' : 'Mute sound & music (M)';
     this.soundLabel.textContent = muted ? 'SOUND OFF' : 'SOUND ON';
   }
 

@@ -63,8 +63,9 @@ P4 has three alternate layouts so four people can play on a laptop keyboard:
 **numpad 8/5/4/6**, the **top-row digits 8/5/4/6**, or **T/F/G/H**.
 
 Global keys: `Enter` starts a match / rematches from the results screen, `R` rematches
-from the results screen, `M` (or the button in the top-right corner) toggles sound.
-All keys are read simultaneously, so every player can drive and bump at the same time.
+from the results screen, `M` (or the button in the top-right corner) mutes/unmutes all
+audio — sound effects, engines and music together. All keys are read simultaneously, so
+every player can drive and bump at the same time.
 
 ### Gamepads
 
@@ -88,10 +89,10 @@ once the countdown ends.
 
 ### Settings persistence
 
-Sound mute and the selected mode (1P–4P) are saved to `localStorage` under
-`bumperbowl.settings.v1` and restored on reload. Invalid/corrupt saved values fall back to
-defaults (2P, sound on), and read/write failures (private browsing, blocked storage) are
-ignored so the game still runs.
+Sound mute (SFX, engines and music together) and the selected mode (1P–4P) are saved to
+`localStorage` under `bumperbowl.settings.v1` and restored on reload. Invalid/corrupt saved
+values fall back to defaults (2P, sound on), and read/write failures (private browsing,
+blocked storage) are ignored so the game still runs.
 
 ## How a match plays
 
@@ -108,7 +109,8 @@ chaotic, so three wins leaves room for a comeback and still guarantees a clear c
    2P keeps the classic left/right face-off; 3P and 4P spread evenly around the centre dish.
    The HUD chip shows the round and target (`ROUND 2 · FIRST TO 3 WINS`).
 3. **Play** — first car to leave the bowl (over the raised rim, or by dropping below the
-   fall limit) is **OUT!**. There is no respawn.
+   fall limit) is **OUT!**. There is no respawn. The round-winning knockout gets a short
+   hit-stop + slow-motion beat and a brief camera push-in on the car that fell.
 4. **Finishing beat** — after the first elimination the round result is held for a beat (~0.95 s).
    If the last car still in also flies out during that beat, the car that fell **last** wins:
    you still get the win if you knocked a rival out just before tumbling out yourself. Only
@@ -120,7 +122,8 @@ chaotic, so three wins leaves room for a comeback and still guarantees a clear c
 6. **Series results** — once someone reaches 3 round wins, the results screen shows the
    champion (`P1 WINS THE SERIES!`), the final round-win score chips for every player
    (`P1 3`, `P2 1`, …) and the usual **Rematch** and **Main Menu** buttons. Rematch resets
-   the series to 0–0 at round 1; returning to the menu does the same.
+   the series to 0–0 at round 1; returning to the menu does the same. The camera slowly orbits
+   the bowl and the winning car, framed above the results card.
 
 ## Solo mode and the CPU driver
 
@@ -139,6 +142,30 @@ same car physics and inputs as a human (`src/game/AIDriver.js`):
 The bot only re-aims about eight times a second, adds a random aim bias per round, and waits
 a short beat between boost runs, so it can be dodged and knocked out by an aggressive player
 (and sometimes misses a slow-moving target). Each round resets the driver with a new seed.
+
+## Game feel, camera and audio
+
+Presentation stays restrained and retro — everything is procedural (no art or music assets)
+and tuned in `GAME_FEEL` in `src/config.js`:
+
+- **Winning knockout slow-mo:** the round-winning elimination freezes the simulation briefly
+  (`KNOCKOUT_HITSTOP` 0.085 s) and then plays the fall in slow motion (`KNOCKOUT_SLOWMO`
+  0.42 s at `0.32×`, easing back to normal speed). Only the fixed-step accumulator is scaled,
+  so the camera, particles and UI keep animating in real time. Simultaneously the camera
+  pushes in on the falling car for `KNOCKOUT_ZOOM` (0.85 s) and eases back out.
+- **Results orbit:** the results camera continuously circles the bowl and is nudged towards
+  the champion (`RESULTS_ORBIT_SPEED` 0.34 rad/s), aimed low so the arena frames above the
+  results card.
+- **Impact feedback:** `ImpactFeedback.js` turns the relative closing speed and contact point
+  into a feedback plan. Hit SFX change timbre with speed — light plastic taps, rounder medium
+  thuds, and a layered sub-boom + crunch + debris hiss for heavy hits — while camera shake
+  scales with strength. Rim-side bumps add extra spark bursts at the contact point and a
+  hazard-coloured splash on the rim lip above it; eliminations also spark the lip.
+- **Dynamic music:** a zero-asset Web Audio sequencer (`MusicPlayer.js`) loops a 120 BPM
+  synth bassline during play. With 3 cars left a slow square-wave arpeggio layers on top; in
+  the final duel (2 cars left) it becomes a faster, higher 16th-note arpeggio. It stops during
+  round breaks and results. Music routes through the same master gain as SFX, so the single
+  `M` / sound button mutes everything (no separate music toggle).
 
 ## Driving and physics notes
 
@@ -163,9 +190,10 @@ a short beat between boost runs, so it can be dodged and knocked out by an aggre
   faster. Each boost flashes the pad, the antenna topper, a puff of particles, a small FOV
   punch and a synth swoosh. There is deliberately no on-screen boost popup to keep the bowl
   clear.
-- **Feel tuning:** all numbers live in `src/config.js` (`CAR`, `BOOST`, `MATCH`, `SIMULATION`,
-  `PLAYER_DEFS`, `PLAYER_COUNTS`, `getSpawns`, `PALETTE`) and `src/arena/profile.js` (`ARENA`).
-  The simulation runs on a fixed `1/60 s` step, so behaviour is frame-rate independent.
+- **Feel tuning:** all numbers live in `src/config.js` (`CAR`, `BOOST`, `MATCH`, `GAME_FEEL`,
+  `SIMULATION`, `PLAYER_DEFS`, `PLAYER_COUNTS`, `getSpawns`, `PALETTE`) and
+  `src/arena/profile.js` (`ARENA`). The simulation runs on a fixed `1/60 s` step, so behaviour
+  is frame-rate independent.
 
 ## Project structure
 
@@ -188,18 +216,21 @@ src/
     InputManager.js        Simultaneous keyboard bindings (multi-code alternates) + gamepad polling/assignment/merge
     PlayerManager.js       Modes 1P (human + CPU) and 2P–4P rosters, elimination order, round result computation
     AIDriver.js            Simple three-behaviour CPU driver (boost hunt, attack nearest rival, rim orbit)
+    TimeFeel.js            Winning-knockout hit-stop + slow-motion presentation clock
+    ImpactFeedback.js      Pure impact plan: hit strength/shake, rim wind-up, burst counts/palettes
+    MusicPlayer.js         Zero-asset looping synth bassline + arpeggio layers
     Settings.js            localStorage persistence for mute + mode with validation and storage-error fallback
-    AudioManager.js        Zero-asset Web Audio synth: clicks, beeps, boosts, hits, engines, round-win/win/draw
+    AudioManager.js        Zero-asset Web Audio synth: clicks, beeps, boosts, speed-varied hits, engines, dynamic music, round-win/win/draw
   rendering/
     GameRenderer.js        Scene/renderer composition, car views, effects, camera hooks
     ArenaRenderer.js       Bowl mesh, checkerboard slope, hazard rim, hull, pulsing boost pad
     Environment.js         Starry sky, retro sun, neon floor grid, floating low-poly props
     CarView.js             Chunky low-poly bumper cars with squash/bob feedback
     Effects.js             Confetti / impact bursts
-    CameraRig.js           Menu, gameplay and results cameras, framing, shake
+    CameraRig.js           Menu, gameplay and results cameras, knockout zoom, framing, shake
   ui/UIManager.js          DOM screens, mode selector, roster cards (keys/CPU/PAD badge), HUD badges + win pips, countdown, round banner, results scoreboard
 scripts/
-  sim-check.mjs            Headless checks: physics, series, settings, input/gamepads, AI driver
+  sim-check.mjs            Headless checks: physics, series, settings, input/gamepads, AI driver, feel/music/impact/camera
 ```
 
 ## Automated check
@@ -232,7 +263,18 @@ scripts/
   `GamepadStart` confirm edges (no repeat while held), disconnect/reconnect and the 4-pad cap;
 - AI driver: hunts the centre boost and attacks the nearest rival, knocks passive dummies out
   while staying in the bowl, steers inward and survives when spawned near the rim facing
-  out, and is beatable by a simple aggressive human-style pursuer.
+  out, and is beatable by a simple aggressive human-style pursuer;
+- winning-knockout time feel: hit-stop frames at zero time scale, slow-mo holding ~0.32× and
+  easing back to normal;
+- dynamic music: stage thresholds (4+ → 3 → 2 cars), bass-only / slow-arp / fast-arp note
+  counts per 16-step loop, and scheduling with a fake Web Audio context (gain on/off, layers
+  growing with intensity, scheduler stops when inactive);
+- impact feedback: closing-speed thresholds, shake scaling, no burst for light taps, one hit
+  burst in the middle and three bursts on rim contacts with the lip splash snapped to the
+  crest;
+- camera: results orbit advances by the expected angle around bowl/champion while keeping
+  its radius and champion-nudged target, and the knockout zoom pushes in (distance + FOV) on
+  the falling car and releases afterwards.
 
 ## Known limitations (prototype scope)
 
@@ -243,9 +285,10 @@ scripts/
   human vs P2 CPU rather than multiple bots.
 - One arena, one game mode (first-to-3 series of knockout rounds); no respawns, power-ups
   beyond the centre boost, health, per-bump scoring or character select.
-- Only mute and mode are saved between sessions; there are no high scores or stats.
-- Audio is synthesised in the browser and only starts after the first click or key press, as
-  required by browser autoplay policies.
+- Only mute and mode are saved between sessions; there are no high scores, stats or separate
+  music/SFX volume sliders.
+- Audio is fully synthesised in the browser (SFX, engines and the dynamic soundtrack) and only
+  starts after the first click or key press, as required by browser autoplay policies.
 - The production build is large (~4.9 MB of JS, mostly Rapier's inlined WASM and Three.js) and
   Vite warns about chunk size. That is fine for a local prototype but would be split for the web.
 - The debug handle `window.__BUMPER_BOWL__` is only exposed in dev builds (`import.meta.env.DEV`).
@@ -258,8 +301,6 @@ scripts/
   bots for solo modes.
 - Tune per-arena friction and bump parameters further after real playtests; add a light
   "how to play" replay and maybe a selectable series length (first to 2 / 3 / 5).
-- Polish passes: replay/slow-mo on the winning bump, more crowd/impact particles, extra synth
-  SFX and a music loop, camera orbit on the results screen.
 - Split vendor chunks (Three.js / Rapier) and lazy-load the game once the menu is shown.
 - Responsive/mobile pass with touch controls and cross-browser testing; more persisted
-  preferences (e.g. last series length, pad assignments).
+  preferences (e.g. last series length, pad assignments, separate music/SFX volumes).

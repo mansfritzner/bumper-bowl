@@ -170,3 +170,15 @@ export const MATCH = Object.freeze({
   // How long the "ROUND N" result banner stays up before the next countdown.
   ROUND_BREAK: 2.3,
 });
+
+/** Presentation / game-feel timing (slow-mo, zoom, results orbit). */
+export const GAME_FEEL = Object.freeze({
+  // Freeze simulation briefly on the round-winning knockout, then slow down.
+  KNOCKOUT_HITSTOP: 0.085,
+  KNOCKOUT_SLOWMO: 0.42,
+  KNOCKOUT_SLOWMO_SCALE: 0.32,
+  // Real-time duration of the brief camera push-in on the falling car.
+  KNOCKOUT_ZOOM: 0.85,
+  // Radians per second for the continuous results-screen orbit.
+  RESULTS_ORBIT_SPEED: 0.34,
+});

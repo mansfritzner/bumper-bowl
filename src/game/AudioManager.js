@@ -1,18 +1,22 @@
 import { BOOST, CAR } from '../config.js';
 import { clamp } from '../arena/profile.js';
+import { MusicPlayer, musicStageForAlive } from './MusicPlayer.js';
 
 const MASTER_VOLUME = 0.6;
 
 /**
  * Tiny zero-asset audio layer built with the Web Audio API: synthesised
- * countdown beeps, engine hum, impact thumps, ring-out slides and a victory
- * arpeggio. The context is only created after the first user gesture.
+ * countdown beeps, engine hum, impact thumps, ring-out slides, a dynamic
+ * looping soundtrack and a victory arpeggio. The context is only created
+ * after the first user gesture. Everything routes through the master gain,
+ * so the single mute control silences SFX, engines and music together.
  */
 export class AudioManager {
   constructor(initialMuted = false) {
     this.ctx = null;
     this.master = null;
     this.noiseBuffer = null;
+    this.music = null;
     this.engines = [];
     this.muted = initialMuted === true;
 
@@ -22,8 +26,10 @@ export class AudioManager {
         this.ctx.resume().catch(() => {});
       }
     };
-    window.addEventListener('pointerdown', this._unlock, { passive: true });
-    window.addEventListener('keydown', this._unlock);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointerdown', this._unlock, { passive: true });
+      window.addEventListener('keydown', this._unlock);
+    }
   }
 
   get ready() {
@@ -31,13 +37,14 @@ export class AudioManager {
   }
 
   _init() {
-    const Ctor = window.AudioContext || window.webkitAudioContext;
+    const Ctor = typeof window !== 'undefined' ? window.AudioContext || window.webkitAudioContext : null;
     if (!Ctor) return;
     try {
       this.ctx = new Ctor();
       this.master = this.ctx.createGain();
       this.master.gain.value = this.muted ? 0 : MASTER_VOLUME;
       this.master.connect(this.ctx.destination);
+      this.music = new MusicPlayer(this.ctx, this.master);
 
       const length = Math.floor(this.ctx.sampleRate * 1.0);
       const buffer = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
@@ -47,6 +54,7 @@ export class AudioManager {
     } catch {
       this.ctx = null;
       this.master = null;
+      this.music = null;
     }
   }
 
@@ -122,12 +130,32 @@ export class AudioManager {
     this._noise(0.3, 0.06, 'highpass', 1800, 0.5);
   }
 
+  /**
+   * Impact thump whose timbre follows relative closing speed (0..~1.15):
+   * quick plastic taps for light bumps, rounder thuds for medium hits and a
+   * layered sub-boom + crunch for heavy ones. Slight random detune keeps
+   * repeated hits from sounding identical.
+   */
   hit(strength = 0.5) {
     const s = clamp(strength, 0, 1.3);
-    this._tone('sine', 150 + s * 55, 0.2 + s * 0.08, 0.3 + s * 0.2, 0, 42 + s * 10);
-    this._tone('triangle', 95 + s * 30, 0.12, 0.16 * s, 0, 50);
-    this._noise(0.1 + s * 0.05, 0.14 + s * 0.12, 'bandpass', 950 + s * 500, 0.9);
-    if (s > 0.55) this._noise(0.16, 0.07, 'highpass', 2200, 0.4);
+    const detune = 0.94 + Math.random() * 0.12;
+    if (s < 0.22) {
+      this._tone('triangle', (260 + s * 120) * detune, 0.07, 0.17, 0, 140);
+      this._tone('sine', 150 * detune, 0.09, 0.12, 0, 80);
+      this._noise(0.05, 0.1, 'bandpass', (1700 + s * 900) * detune, 1.2);
+      return;
+    }
+    this._tone('sine', (118 + s * 55) * detune, 0.17 + s * 0.09, 0.27 + s * 0.19, 0, 42 + s * 10);
+    this._tone('triangle', (95 + s * 30) * detune, 0.11 + s * 0.03, 0.09 + s * 0.08, 0, 50);
+    this._noise(0.09 + s * 0.05, 0.13 + s * 0.11, 'bandpass', (900 + s * 650) * detune, 0.9);
+    if (s > 0.6) {
+      // Heavy hit: sub-bass drop, square crunch and bright debris.
+      this._tone('sine', (64 + s * 12) * detune, 0.26 + s * 0.08, 0.17 + s * 0.1, 0, 32);
+      this._tone('square', (180 + s * 40) * detune, 0.07, 0.055 + s * 0.03, 0, 70);
+      this._noise(0.15 + s * 0.05, 0.09 + s * 0.04, 'highpass', (2100 + s * 500) * detune, 0.5);
+    } else if (s > 0.35) {
+      this._noise(0.1, 0.05, 'highpass', 1800 * detune, 0.4);
+    }
   }
 
   boost() {
@@ -166,6 +194,25 @@ export class AudioManager {
   draw() {
     this._tone('square', 392, 0.25, 0.08);
     this._tone('square', 311.13, 0.4, 0.08, 0.22);
+  }
+
+  // ---- Dynamic music ---------------------------------------------------
+
+  /**
+   * Drive the looping soundtrack each frame. Active during live play; the
+   * alive count selects the layers (bass only -> arp -> fast duel arp).
+   * @param {boolean} active
+   * @param {number} aliveCount cars still in the bowl
+   */
+  updateMusic(active, aliveCount) {
+    if (!this.ready || !this.music) return;
+    this.music.setStage(musicStageForAlive(aliveCount));
+    this.music.setActive(active === true);
+    this.music.update();
+  }
+
+  getMusicState() {
+    return this.music ? this.music.snapshot() : null;
   }
 
   // ---- Continuous engine hums -----------------------------------------
