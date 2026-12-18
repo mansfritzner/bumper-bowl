@@ -9,12 +9,12 @@ const MASTER_VOLUME = 0.6;
  * arpeggio. The context is only created after the first user gesture.
  */
 export class AudioManager {
-  constructor() {
+  constructor(initialMuted = false) {
     this.ctx = null;
     this.master = null;
     this.noiseBuffer = null;
     this.engines = [];
-    this.muted = false;
+    this.muted = initialMuted === true;
 
     this._unlock = () => {
       if (!this.ctx) this._init();

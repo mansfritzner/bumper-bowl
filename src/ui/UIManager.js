@@ -23,9 +23,12 @@ export class UIManager {
     this.allDefs = playerDefs;
     this.players = playerDefs.slice(0, 2);
     this.count = this.players.length;
+    this.mode = this.count;
+    this.padAssignments = [];
     this.roundsToWin = MATCH.ROUNDS_TO_WIN;
     this.handlers = {};
     this.hudBadges = new Map();
+    this.padBadges = new Map();
     this._countdownTimer = null;
 
     const $ = (id) => document.getElementById(id);
@@ -54,7 +57,7 @@ export class UIManager {
     this.fatal = $('fatal');
 
     this._wireButtons();
-    this.setRoster(this.players, this.count);
+    this.setRoster(this.players, this.count, this.mode);
   }
 
   bind(handlers) {
@@ -80,33 +83,51 @@ export class UIManager {
     for (const button of this.modeButtons) {
       button.addEventListener('click', (event) => {
         event.currentTarget.blur();
-        this.handlers.onSelectPlayers?.(Number(button.dataset.count));
+        this.handlers.onSelectMode?.(Number(button.dataset.count));
       });
     }
   }
 
   /** Rebuild the menu cards and HUD badges for the active roster. */
-  setRoster(players, count) {
+  setRoster(players, count, mode = count) {
     this.players = players;
     this.count = count;
+    this.mode = mode;
     this.menu.dataset.count = String(count);
+    this.menu.dataset.mode = String(mode);
     this.hudBadgesRoot.dataset.count = String(count);
     for (const button of this.modeButtons) {
-      const active = Number(button.dataset.count) === count;
+      const active = Number(button.dataset.count) === mode;
       button.classList.toggle('is-active', active);
       button.setAttribute('aria-pressed', String(active));
     }
     this._buildMenuCards(players);
     this._buildHudBadges(players);
+    this._applyPadAssignments();
     // Switching from a taller 4P layout to 2P/3P used to leave the menu scrolled.
     this.menu.scrollTop = 0;
     this.menu.scrollLeft = 0;
   }
 
+  /** Map (length 4) of gamepad index per player slot, or null when none. */
+  setPadAssignments(assignments) {
+    this.padAssignments = Array.isArray(assignments) ? assignments.slice() : [];
+    this._applyPadAssignments();
+  }
+
+  _applyPadAssignments() {
+    for (const [id, el] of this.padBadges) {
+      const player = this.players.find((p) => p.id === id);
+      const assigned = Boolean(player && !player.bot && this.padAssignments[player.index] != null);
+      el.hidden = !assigned;
+    }
+  }
+
   _buildMenuCards(players) {
     this.menuCards.replaceChildren();
+    this.padBadges.clear();
     for (const player of players) {
-      const card = make('article', 'player-card');
+      const card = make('article', `player-card${player.bot ? ' is-bot' : ''}`);
       card.dataset.player = player.id;
       card.style.setProperty('--pc', player.color);
       card.style.setProperty('--pcl', player.lightColor);
@@ -114,23 +135,42 @@ export class UIManager {
       const info = make('div', 'pc-info');
       const tagRow = make('div', 'pc-tag-row');
       tagRow.append(make('span', 'pc-tag', player.label), make('span', 'pc-name', player.name));
-      info.append(tagRow, make('span', 'pc-role', player.role ?? 'DRIVE·REVERSE·STEER'));
+      if (player.bot) {
+        tagRow.append(make('span', 'pc-cpu-tag', 'CPU'));
+      } else {
+        const pad = make('span', 'pc-pad', 'PAD');
+        pad.hidden = true;
+        this.padBadges.set(player.id, pad);
+        tagRow.append(pad);
+      }
+      info.append(tagRow, make('span', 'pc-role', player.bot ? 'AI DRIVER' : player.role ?? 'DRIVE·REVERSE·STEER'));
 
-      const grid = make('div', 'key-grid');
-      grid.setAttribute('aria-hidden', 'true');
-      const glyph = (hint) => ARROW_GLYPHS[hint] ?? hint;
-      const cells = ['', glyph(player.keyHints.up), '', glyph(player.keyHints.left), glyph(player.keyHints.down), glyph(player.keyHints.right)];
-      for (const cell of cells) {
-        if (cell === '') {
-          grid.append(make('span', 'key-spacer'));
-        } else {
-          const kbd = make('kbd', 'key', cell);
-          if (ARROW_GLYPHS[player.keyHints.up] !== undefined) kbd.classList.add('key-arrow');
-          grid.append(kbd);
+      let right;
+      if (player.bot) {
+        const panel = make('div', 'bot-panel');
+        panel.setAttribute('aria-hidden', 'true');
+        const bars = make('span', 'bot-bars');
+        bars.append(make('i'), make('i'), make('i'));
+        panel.append(make('span', 'bot-chip', 'CPU'), bars);
+        right = panel;
+      } else {
+        const grid = make('div', 'key-grid');
+        grid.setAttribute('aria-hidden', 'true');
+        const glyph = (hint) => ARROW_GLYPHS[hint] ?? hint;
+        const cells = ['', glyph(player.keyHints.up), '', glyph(player.keyHints.left), glyph(player.keyHints.down), glyph(player.keyHints.right)];
+        for (const cell of cells) {
+          if (cell === '') {
+            grid.append(make('span', 'key-spacer'));
+          } else {
+            const kbd = make('kbd', 'key', cell);
+            if (ARROW_GLYPHS[player.keyHints.up] !== undefined) kbd.classList.add('key-arrow');
+            grid.append(kbd);
+          }
         }
+        right = grid;
       }
 
-      card.append(info, grid);
+      card.append(info, right);
       this.menuCards.append(card);
     }
   }
@@ -146,7 +186,7 @@ export class UIManager {
 
       const tag = make('span', 'hud-pc', player.label);
       const meta = make('div', 'hud-meta');
-      const name = make('span', 'hud-name', player.name);
+      const name = make('span', 'hud-name', player.bot ? `${player.name} · CPU` : player.name);
       const sub = make('div', 'hud-sub');
       const status = make('span', 'hud-status', 'ALIVE');
       const pips = make('span', 'hud-pips');

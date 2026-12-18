@@ -4,34 +4,41 @@ import { Vehicle, HOLD_INPUT } from '../physics/Vehicle.js';
 import { PlayerManager, computeResult } from './PlayerManager.js';
 import { Series } from './Series.js';
 import { GameState, Phase } from './GameState.js';
+import { AIDriver } from './AIDriver.js';
+import { Settings } from './Settings.js';
 
 /**
  * Match orchestrator. Connects input, physics, rendering, audio and UI while
  * keeping each of those systems independent and replaceable.
  */
 export class Game {
-  constructor({ renderer, physics, input, audio, ui }) {
+  constructor({ renderer, physics, input, audio, ui, settings = new Settings() }) {
     this.renderer = renderer;
     this.physics = physics;
     this.input = input;
     this.audio = audio;
     this.ui = ui;
+    this.settings = settings;
 
     this.players = new PlayerManager(PLAYER_DEFS);
+    if (this.settings.mode !== this.players.mode) this.players.setMode(this.settings.mode);
     this.series = new Series(MATCH.ROUNDS_TO_WIN, this.players.players);
     this.state = new GameState();
     this.roundOutcome = null;
     this.accumulator = 0;
+    this._aiRound = 0;
 
     // Create every car up front (cheap at this scale). Cars outside the
     // selected roster are parked out of sight with their colliders off.
     this.vehicles = [];
     this.vehicleById = new Map();
+    this.aiDrivers = new Map();
     for (const def of PLAYER_DEFS) {
       this.input.addPlayer(def.index, def.controls);
       const vehicle = new Vehicle(this.physics.createCar(def.id), def);
       this.vehicles.push(vehicle);
       this.vehicleById.set(def.id, vehicle);
+      this.aiDrivers.set(def.id, new AIDriver(undefined, 101 + def.index * 101));
       this.renderer.addCar(def);
     }
 
@@ -40,11 +47,13 @@ export class Game {
       onRematch: () => this.startMatch(),
       onMenu: () => this.showMenu(true),
       onToggleSound: () => this.toggleSound(),
-      onSelectPlayers: (count) => this.setPlayerCount(count),
+      onSelectMode: (mode) => this.setMode(mode),
     });
 
     this._lastTimerText = null;
-    this.ui.setRoster(this.players.players, this.players.count);
+    this.ui.setRoster(this.players.players, this.players.count, this.players.mode);
+    this.input.pollGamepads();
+    this.ui.setPadAssignments(this.input.getPadAssignments());
     this._enterMenu();
     this.ui.setSoundMuted(this.audio.muted);
   }
@@ -71,19 +80,26 @@ export class Game {
   }
 
   /**
-   * Change the roster size from the main menu. Active cars snap to their
-   * spawn spots for that layout; the rest are parked out of sight.
+   * Change the mode from the main menu (1 = solo vs CPU, 2-4 = human count).
+   * Active cars snap to their spawn spots for that layout; the rest are
+   * parked out of sight.
    */
-  setPlayerCount(count) {
+  setMode(mode) {
     if (this.state.phase !== Phase.MENU) return;
-    if (!this.players.setCount(count)) return;
+    if (!this.players.setMode(mode)) return;
+    this.settings.setMode(this.players.mode);
     this.series.reset(this.players.players);
     this.roundOutcome = null;
     this.audio.click();
-    this.ui.setRoster(this.players.players, this.players.count);
+    this.ui.setRoster(this.players.players, this.players.count, this.players.mode);
     this._placeVehiclesForRoster();
     this.renderer.resetCars(this.vehicles);
     this.renderer.clearEffects();
+  }
+
+  /** Backwards-compatible alias for count-based callers (2/3/4 players). */
+  setPlayerCount(count) {
+    this.setMode(count);
   }
 
   _placeVehiclesForRoster() {
@@ -103,6 +119,8 @@ export class Game {
     this.series.reset(this.players.players);
     this.roundOutcome = null;
     this.players.reset();
+    this._aiRound = 0;
+    this._resetAI();
     this._placeVehiclesForRoster();
     this.renderer.resetCars(this.vehicles);
     this.renderer.clearEffects();
@@ -115,13 +133,26 @@ export class Game {
 
   toggleSound() {
     const muted = this.audio.toggleMute();
+    this.settings.setMuted(muted);
     this.ui.setSoundMuted(muted);
     if (!muted) this.audio.click();
+  }
+
+  /** Give each bot a fresh, deterministic-per-round driving personality. */
+  _resetAI() {
+    this._aiRound += 1;
+    for (const [index, def] of PLAYER_DEFS.entries()) {
+      const driver = this.aiDrivers.get(def.id);
+      if (driver) driver.reset(101 + index * 101 + this._aiRound * 977);
+    }
   }
 
   // ---- Per-frame update ------------------------------------------------
 
   update(dt) {
+    if (this.input.pollGamepads()) {
+      this.ui.setPadAssignments(this.input.getPadAssignments());
+    }
     this._handleGlobalKeys();
 
     this.accumulator += dt;
@@ -150,8 +181,13 @@ export class Game {
   _handleGlobalKeys() {
     if (this.input.wasPressed('KeyM')) this.toggleSound();
 
+    const confirmPressed =
+      this.input.wasPressed('Enter') ||
+      this.input.wasPressed('NumpadEnter') ||
+      this.input.wasPressed('GamepadA') ||
+      this.input.wasPressed('GamepadStart');
     const phase = this.state.phase;
-    if (this.input.wasPressed('Enter') || this.input.wasPressed('NumpadEnter')) {
+    if (confirmPressed) {
       if (phase === Phase.MENU || phase === Phase.RESULTS) this.startMatch();
     } else if (this.input.wasPressed('KeyR') && phase === Phase.RESULTS) {
       this.startMatch();
@@ -174,8 +210,15 @@ export class Game {
         continue;
       }
       if (playing) {
-        const raw = this.input.getPlayerInput(player.index);
-        vehicle.step(dt, { throttle: raw.throttle, steer: raw.steer, hold: false });
+        let command;
+        if (player.bot) {
+          const driver = this.aiDrivers.get(player.id);
+          command = driver ? driver.update(dt, vehicle, this._livingRivals(i)) : HOLD_INPUT;
+        } else {
+          const raw = this.input.getPlayerInput(player.index);
+          command = { throttle: raw.throttle, steer: raw.steer, hold: false };
+        }
+        vehicle.step(dt, command);
         if (vehicle.consumeBoost()) this._handleBoost(vehicle);
       } else {
         // Countdown, finishing, round break and results: keep the car planted.
@@ -197,6 +240,20 @@ export class Game {
     if (phase === Phase.PLAYING || phase === Phase.FINISHING) {
       this._checkEliminations();
     }
+  }
+
+  /** Living rival vehicles (excluding slot `index`) for a bot's driver. */
+  _livingRivals(index) {
+    const rivals = [];
+    for (let j = 0; j < this.players.players.length; j++) {
+      if (j === index) continue;
+      const other = this.players.players[j];
+      const otherVehicle = this.vehicles[j];
+      if (other && other.alive && otherVehicle && otherVehicle.active && !otherVehicle.eliminated) {
+        rivals.push(otherVehicle);
+      }
+    }
+    return rivals;
   }
 
   _handleStateEvents(events) {
@@ -362,6 +419,7 @@ export class Game {
   /** Reset the bowl for the next round without touching the series score. */
   _startNextRound() {
     this.players.reset();
+    this._resetAI();
     this._placeVehiclesForRoster();
     this.renderer.resetCars(this.vehicles);
     this.renderer.clearEffects();
@@ -409,7 +467,10 @@ export class Game {
   getDebugState() {
     return {
       phase: this.state.phase,
+      mode: this.players.mode,
       playerCount: this.players.count,
+      settings: this.settings.snapshot(),
+      padAssignments: this.input.getPadAssignments(),
       countdownElapsed: this.state.countdownElapsed,
       finishElapsed: this.state.finishElapsed,
       roundElapsed: this.state.roundElapsed,
@@ -426,8 +487,15 @@ export class Game {
       players: this.players.players.map((p) => ({
         id: p.id,
         label: p.label,
+        bot: Boolean(p.bot),
         alive: p.alive,
         eliminatedAt: p.eliminatedAt,
+      })),
+      ai: [...this.aiDrivers.entries()].map(([id, driver]) => ({
+        id,
+        mode: driver.mode,
+        boostUses: driver.boostUses,
+        evading: driver.evading,
       })),
       cars: this.vehicles.map((v) => ({
         id: v.id,

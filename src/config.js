@@ -15,6 +15,9 @@ export const PALETTE = Object.freeze({
 });
 
 export const PLAYER_COUNTS = Object.freeze([2, 3, 4]);
+// Modes 1-4: 1P is solo human vs one CPU driver, 2P-4P are all human.
+export const PLAYER_MODES = Object.freeze([1, 2, 3, 4]);
+export const DEFAULT_MODE = 2;
 
 export const PLAYER_DEFS = Object.freeze([
   {
@@ -25,7 +28,7 @@ export const PLAYER_DEFS = Object.freeze([
     color: PALETTE.orange,
     lightColor: '#ffc23d',
     darkColor: '#a63a0a',
-    controls: { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' },
+    controls: { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'] },
     keyHints: { up: 'W', down: 'S', left: 'A', right: 'D' },
     role: 'DRIVE·REVERSE·STEER',
   },
@@ -37,7 +40,7 @@ export const PLAYER_DEFS = Object.freeze([
     color: PALETTE.green,
     lightColor: '#e6ff6b',
     darkColor: '#2d7d14',
-    controls: { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' },
+    controls: { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'] },
     keyHints: { up: 'UP', down: 'DOWN', left: 'LEFT', right: 'RIGHT' },
     role: 'DRIVE·REVERSE·STEER',
   },
@@ -49,7 +52,7 @@ export const PLAYER_DEFS = Object.freeze([
     color: '#2aa9ff',
     lightColor: '#b8f1ff',
     darkColor: '#0a4f9c',
-    controls: { up: 'KeyI', down: 'KeyK', left: 'KeyJ', right: 'KeyL' },
+    controls: { up: ['KeyI'], down: ['KeyK'], left: ['KeyJ'], right: ['KeyL'] },
     keyHints: { up: 'I', down: 'K', left: 'J', right: 'L' },
     role: 'DRIVE·REVERSE·STEER',
   },
@@ -61,9 +64,16 @@ export const PLAYER_DEFS = Object.freeze([
     color: PALETTE.magenta,
     lightColor: '#ffc4f1',
     darkColor: '#8f1a78',
-    controls: { up: 'Numpad8', down: 'Numpad5', left: 'Numpad4', right: 'Numpad6' },
+    // Numpad (8/5/4/6), main-row digits (for laptops without a numpad) and
+    // T/F/G/H all work for P4 so four people can play on one keyboard.
+    controls: {
+      up: ['Numpad8', 'Digit8', 'KeyT'],
+      down: ['Numpad5', 'Digit5', 'KeyG'],
+      left: ['Numpad4', 'Digit4', 'KeyF'],
+      right: ['Numpad6', 'Digit6', 'KeyH'],
+    },
     keyHints: { up: '8', down: '5', left: '4', right: '6' },
-    role: 'NUMPAD KEYS',
+    role: 'NUMPAD·TFGH·8546',
   },
 ]);
 

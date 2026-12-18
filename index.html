@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#12072f" />
     <meta
       name="description"
-      content="Bumper Bowl: a local 2-4 player 3D bumper car knockout series. Grab the centre boost, bump your rivals out of the bowl and be the first to 3 round wins!"
+      content="Bumper Bowl: a local 1-4 player 3D bumper car knockout series, or solo against a CPU rival. Play with keyboards or gamepads, grab the centre boost, bump your rivals out of the bowl and be first to 3 round wins!"
     />
     <title>Bumper Bowl</title>
     <link
@@ -42,18 +42,19 @@
       <!-- Main menu -->
       <section id="screen-menu" class="overlay menu hidden" aria-label="Main menu">
         <header class="menu-header">
-          <p class="menu-kicker">LOCAL 2-4 PLAYER KNOCKOUT</p>
+          <p class="menu-kicker">LOCAL 1–4 PLAYER KNOCKOUT</p>
           <h1 class="logo" aria-label="Bumper Bowl">
             <span class="logo-top">BUMPER</span>
             <span class="logo-bottom">BOWL</span>
           </h1>
           <div class="menu-sub">
             <p class="menu-tagline">BUMP · BOUNCE · BOOST THROUGH THE CENTRE RING · FIRST TO 3 ROUNDS WINS</p>
-            <div id="mode-select" class="mode-select" role="group" aria-label="Number of players">
-              <span class="mode-label">PLAYERS</span>
-              <button class="mode-btn" type="button" data-count="2" aria-pressed="true">2P</button>
-              <button class="mode-btn" type="button" data-count="3" aria-pressed="false">3P</button>
-              <button class="mode-btn" type="button" data-count="4" aria-pressed="false">4P</button>
+            <div id="mode-select" class="mode-select" role="group" aria-label="Game mode">
+              <span class="mode-label">MODE</span>
+              <button class="mode-btn" type="button" data-count="1" aria-pressed="false" title="Solo vs CPU">1P</button>
+              <button class="mode-btn" type="button" data-count="2" aria-pressed="true" title="Two players">2P</button>
+              <button class="mode-btn" type="button" data-count="3" aria-pressed="false" title="Three players">3P</button>
+              <button class="mode-btn" type="button" data-count="4" aria-pressed="false" title="Four players">4P</button>
             </div>
           </div>
         </header>
@@ -68,7 +69,10 @@
           </div>
         </div>
 
-        <p class="menu-footnote">P1 · WASD &nbsp;•&nbsp; P2 · ARROWS &nbsp;•&nbsp; P3 · IJKL &nbsp;•&nbsp; P4 · NUMPAD &nbsp;•&nbsp; M · MUTE</p>
+        <footer class="menu-footnotes">
+          <p class="menu-footnote">P1 · WASD &nbsp;•&nbsp; P2 · ARROWS &nbsp;•&nbsp; P3 · IJKL &nbsp;•&nbsp; P4 · NUMPAD / 8546 ROW / TFGH &nbsp;•&nbsp; 1P = YOU VS CPU</p>
+          <p class="menu-footnote">GAMEPADS · AUTO-ASSIGNED · STICK/D-PAD STEER · A/RT GO · B/LT BRAKE · ENTER/A/START · M MUTE</p>
+        </footer>
       </section>
 
       <!-- Results -->

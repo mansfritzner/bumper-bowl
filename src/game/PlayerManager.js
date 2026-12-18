@@ -1,34 +1,68 @@
-import { getSpawns } from '../config.js';
+import { DEFAULT_MODE, PLAYER_MODES, getSpawns } from '../config.js';
 
 /** Owns the roster of players taking part in the current match. */
 export class PlayerManager {
   constructor(playerDefs) {
     this.defs = playerDefs;
+    this.minMode = PLAYER_MODES[0];
+    this.maxMode = playerDefs.length;
     this.minCount = 2;
     this.maxCount = playerDefs.length;
+    this.mode = 0;
     this.count = 0;
     this.players = [];
     this.eliminationRound = 0;
-    this.setCount(this.minCount);
+    this.setMode(DEFAULT_MODE);
   }
 
-  /**
-   * Choose how many players take part. Returns true when the roster changed.
-   * Every active player gets a spawn point for the selected layout.
-   */
-  setCount(count) {
-    const next = Math.min(this.maxCount, Math.max(this.minCount, Math.round(Number(count) || this.minCount)));
-    if (next === this.count) return false;
-    this.count = next;
-    const spawns = getSpawns(next);
-    this.players = this.defs.slice(0, next).map((def, i) => ({
+  /** Number of cars in the bowl for a mode (1P is human vs CPU = 2 cars). */
+  rosterSizeForMode(mode) {
+    return Math.max(2, mode);
+  }
+
+  _buildRoster(mode, count) {
+    const spawns = getSpawns(count);
+    this.players = this.defs.slice(0, count).map((def, i) => ({
       ...def,
+      // 1P mode: P1 is the human, P2 is driven by the AI.
+      bot: mode === 1 && i === 1,
       spawn: spawns[i],
       alive: true,
       eliminatedAt: null,
     }));
     this.eliminationRound = 0;
+  }
+
+  /**
+   * Select a mode: 1 = solo human vs CPU, 2-4 = that many humans.
+   * Returns true when the mode or roster changed.
+   */
+  setMode(mode) {
+    const parsed = Math.round(Number(mode));
+    const next =
+      Number.isFinite(parsed) && parsed >= 1
+        ? Math.min(this.maxMode, parsed)
+        : DEFAULT_MODE;
+    const count = this.rosterSizeForMode(next);
+    if (next === this.mode && count === this.count && this.players.length === count) {
+      return false;
+    }
+    this.mode = next;
+    this.count = count;
+    this._buildRoster(next, count);
     return true;
+  }
+
+  /**
+   * Legacy count-based roster selector (2/3/4 human players). Kept as a
+   * convenience for tests and direct callers; equivalent to Modes 2/3/4.
+   */
+  setCount(count) {
+    const parsed = Math.round(Number(count));
+    const next = Number.isFinite(parsed)
+      ? Math.min(this.maxCount, Math.max(this.minCount, parsed))
+      : this.minCount;
+    return this.setMode(next);
   }
 
   reset() {

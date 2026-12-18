@@ -1,8 +1,9 @@
-# Bumper Bowl — Prototype 1
+# Bumper Bowl
 
-A local 2–4 player, single-keyboard 3D bumper-car knockout game that runs in the browser.
-Up to four chunky retro bumper cars share one concave bowl, racing to be the first to win
-**3 rounds**. Charge through the glowing centre ring for a speed boost, bang into your
+A local **1–4 player**, single-screen 3D bumper-car knockout game that runs in the browser.
+Share one keyboard (or plug in gamepads) and race to be the first to win **3 rounds** — or pick
+**1P** for solo practice against a simple CPU driver. Up to four chunky retro bumper cars share
+one concave bowl: charge through the glowing centre ring for a speed boost, bang into your
 rivals, send them sliding up the curved wall and over the lip, and be the last car still in
 the bowl.
 
@@ -29,7 +30,8 @@ Open the URL Vite prints (by default <http://localhost:5173>).
 | `npm run preview` | Serve the production build locally |
 | `npm run check` | Run the headless physics smoke test (`scripts/sim-check.mjs`) |
 
-A desktop browser with WebGL and a keyboard is required (tested in Chromium).
+A desktop browser with WebGL and a keyboard (and optionally standard-mapping gamepads)
+is required (tested in Chromium).
 
 ## Deploy to GitHub Pages
 
@@ -53,13 +55,43 @@ bundle locally, run `npm run build` followed by `npm run preview`.
 
 | Action | P1 (Tangerine) | P2 (Volt) | P3 (Cobalt) | P4 (Magenta) |
 | --- | --- | --- | --- | --- |
-| Accelerate | `W` | `↑` | `I` | `8` (numpad) |
-| Reverse / brake | `S` | `↓` | `K` | `5` (numpad) |
-| Steer | `A` / `D` | `←` / `→` | `J` / `L` | `4` / `6` (numpad) |
+| Accelerate | `W` | `↑` | `I` | `8` (numpad or row) / `T` |
+| Reverse / brake | `S` | `↓` | `K` | `5` (numpad or row) / `G` |
+| Steer | `A` / `D` | `←` / `→` | `J` / `L` | `4` / `6` (numpad or row) / `F` / `H` |
+
+P4 has three alternate layouts so four people can play on a laptop keyboard:
+**numpad 8/5/4/6**, the **top-row digits 8/5/4/6**, or **T/F/G/H**.
 
 Global keys: `Enter` starts a match / rematches from the results screen, `R` rematches
 from the results screen, `M` (or the button in the top-right corner) toggles sound.
 All keys are read simultaneously, so every player can drive and bump at the same time.
+
+### Gamepads
+
+Any connected standard-mapping gamepad (Xbox / PlayStation / Switch Pro style) is picked up
+automatically via the Web Gamepad API and assigned to player slots in connection order:
+first pad → P1, second → P2, third → P3, fourth → P4. A cyan **PAD** badge appears on that
+player's menu card. If a pad disconnects its seat is freed, and reconnecting the same pad
+restores its previous slot.
+
+| Gamepad control | Action |
+| --- | --- |
+| Left stick / D-pad up-down, `A` or `RT`, D-pad up | Accelerate |
+| Left stick / D-pad down, `B` or `LT`, D-pad down | Reverse / brake |
+| Left stick left-right, D-pad left-right | Steer |
+| `A` or `Start` (press edge) | Start match / rematch (same as `Enter`) |
+
+Stick input has a small deadzone; triggers are analogue. Gamepad and keyboard input for a
+slot are merged, so a player can use either (or switch mid-round). Note that `A` is both
+accelerate and confirm: pressing it on the menu starts the match, and holding it will drive
+once the countdown ends.
+
+### Settings persistence
+
+Sound mute and the selected mode (1P–4P) are saved to `localStorage` under
+`bumperbowl.settings.v1` and restored on reload. Invalid/corrupt saved values fall back to
+defaults (2P, sound on), and read/write failures (private browsing, blocked storage) are
+ignored so the game still runs.
 
 ## How a match plays
 
@@ -68,8 +100,10 @@ point (shown as three diamond pips on their HUD badge), and the first player to 
 takes the series. First to 3 rather than best-of-3 fits this game: rounds are short and
 chaotic, so three wins leaves room for a comeback and still guarantees a clear champion.
 
-1. **Main menu** — title, a **2P / 3P / 4P** selector, and a card per active player with
-   their controls and car colour. Changing the count re-seats the cars on the bowl immediately.
+1. **Main menu** — title, a **1P / 2P / 3P / 4P** selector, and a card per active player with
+   their controls or CPU badge, car colour, and a **PAD** badge if a gamepad is assigned.
+   `1P` is you (P1) against the CPU (P2); `2P`–`4P` are all human. Changing the mode re-seats
+   the cars on the bowl immediately and remembers the choice.
 2. **Countdown** — cars are planted on their spawn spots facing the middle while `3, 2, 1, GO!` plays.
    2P keeps the classic left/right face-off; 3P and 4P spread evenly around the centre dish.
    The HUD chip shows the round and target (`ROUND 2 · FIRST TO 3 WINS`).
@@ -87,6 +121,24 @@ chaotic, so three wins leaves room for a comeback and still guarantees a clear c
    champion (`P1 WINS THE SERIES!`), the final round-win score chips for every player
    (`P1 3`, `P2 1`, …) and the usual **Rematch** and **Main Menu** buttons. Rematch resets
    the series to 0–0 at round 1; returning to the menu does the same.
+
+## Solo mode and the CPU driver
+
+Pick **1P** on the menu to play alone against a CPU-driven P2 (Volt, green). It is meant to
+feel like an eager, slightly clumsy friend rather than a perfect bot, and it uses the exact
+same car physics and inputs as a human (`src/game/AIDriver.js`):
+
+1. **Hunt the centre boost** — when the boost is ready and it is outside the arm ring, it
+   lines up on the middle and crosses the glowing pad for a boost run.
+2. **Attack the nearest living rival** — it aims at the closest opponent with a small lead,
+   wobbled by a bit of aim jitter and reaction delay.
+3. **Stay in the bowl** — near the rim or sliding outward it backs off and orbits inward
+   under control until it is safely back in the middle; it does not launch itself out of
+   the bowl on purpose.
+
+The bot only re-aims about eight times a second, adds a random aim bias per round, and waits
+a short beat between boost runs, so it can be dodged and knocked out by an aggressive player
+(and sometimes misses a slow-moving target). Each round resets the driver with a new seed.
 
 ## Driving and physics notes
 
@@ -130,11 +182,13 @@ src/
     PhysicsWorld.js        Rapier world, bowl trimesh, car bodies/colliders, impact resolution
     Vehicle.js             Arcade bumper-car controller on top of a Rapier body
   game/
-    Game.js                Series orchestrator: fixed step, collisions, eliminations, round scoring, results
+    Game.js                Series orchestrator: fixed step, player/CPU inputs, collisions, eliminations, scoring, results
     GameState.js           Phases: menu → countdown → playing → finishing → round-over → (next round | results)
     Series.js              First-to-3 round-win tracker: pips, round numbers, draw replays, champion
-    InputManager.js        Simultaneous keyboard input, per-player bindings
-    PlayerManager.js       Active roster (2–4 players), elimination order, round result computation
+    InputManager.js        Simultaneous keyboard bindings (multi-code alternates) + gamepad polling/assignment/merge
+    PlayerManager.js       Modes 1P (human + CPU) and 2P–4P rosters, elimination order, round result computation
+    AIDriver.js            Simple three-behaviour CPU driver (boost hunt, attack nearest rival, rim orbit)
+    Settings.js            localStorage persistence for mute + mode with validation and storage-error fallback
     AudioManager.js        Zero-asset Web Audio synth: clicks, beeps, boosts, hits, engines, round-win/win/draw
   rendering/
     GameRenderer.js        Scene/renderer composition, car views, effects, camera hooks
@@ -143,9 +197,9 @@ src/
     CarView.js             Chunky low-poly bumper cars with squash/bob feedback
     Effects.js             Confetti / impact bursts
     CameraRig.js           Menu, gameplay and results cameras, framing, shake
-  ui/UIManager.js          DOM screens, player-count selector, roster cards, HUD badges + win pips, countdown, round banner, results scoreboard
+  ui/UIManager.js          DOM screens, mode selector, roster cards (keys/CPU/PAD badge), HUD badges + win pips, countdown, round banner, results scoreboard
 scripts/
-  sim-check.mjs            Headless physics checks using the real PhysicsWorld + Vehicle
+  sim-check.mjs            Headless checks: physics, series, settings, input/gamepads, AI driver
 ```
 
 ## Automated check
@@ -166,28 +220,46 @@ scripts/
   wins, while a same-step double knockout is a draw (checked for 2P and 4P);
 - the first-to-3 series logic: a champion only after the third round win, 4P scoring for
   every player, drawn rounds awarding nothing and replaying the same round number, and
-  reset clearing wins and champion.
+  reset clearing wins and champion;
+- settings persistence: mute/mode round-trip, invalid JSON and out-of-range values rejected,
+  and blocked storage handled without throwing;
+- mode rosters: 1P builds a two-car human + CPU lineup while 2P/3P/4P build human-only
+  rosters of the right size;
+- P4 alternates: TFGH, top-row digits and numpad all map to the same drive/steer axes and
+  work simultaneously with the other players' keys;
+- gamepad support (with mocked `getGamepads`): auto-assignment in connection order, standard
+  stick/trigger/D-pad/button mapping, deadzone, keyboard + pad merge, virtual `GamepadA`/
+  `GamepadStart` confirm edges (no repeat while held), disconnect/reconnect and the 4-pad cap;
+- AI driver: hunts the centre boost and attacks the nearest rival, knocks passive dummies out
+  while staying in the bowl, steers inward and survives when spawned near the rim facing
+  out, and is beatable by a simple aggressive human-style pursuer.
 
 ## Known limitations (prototype scope)
 
-- **2–4 players on one keyboard** (P4 needs a numpad); no gamepads, touch controls, AI opponent
-  or online play.
+- **Local play only:** 1–4 players sharing one keyboard and/or standard-mapping gamepads.
+  There is no touch control, button remapping, rumble, or online play; non-standard pads
+  may not map correctly.
+- The CPU driver is a single friendly difficulty (no difficulty selector); 1P is always P1
+  human vs P2 CPU rather than multiple bots.
 - One arena, one game mode (first-to-3 series of knockout rounds); no respawns, power-ups
   beyond the centre boost, health, per-bump scoring or character select.
-- No persistence: nothing is saved between sessions; settings (mute) are not remembered.
+- Only mute and mode are saved between sessions; there are no high scores or stats.
 - Audio is synthesised in the browser and only starts after the first click or key press, as
   required by browser autoplay policies.
 - The production build is large (~4.9 MB of JS, mostly Rapier's inlined WASM and Three.js) and
   Vite warns about chunk size. That is fine for a local prototype but would be split for the web.
 - The debug handle `window.__BUMPER_BOWL__` is only exposed in dev builds (`import.meta.env.DEV`).
-- Tested in desktop Chromium only; Safari/Firefox and mobile layouts are unverified.
+- Tested in desktop Chromium only; real-hardware gamepad layouts vary, and Safari/Firefox
+  and mobile layouts are unverified.
 
 ## Next steps
 
-- Add a gamepad / more controller layouts and a simple AI driver for solo practice.
+- Add selectable gamepad layouts/remapping, rumble, and optional CPU difficulty or multiple
+  bots for solo modes.
 - Tune per-arena friction and bump parameters further after real playtests; add a light
   "how to play" replay and maybe a selectable series length (first to 2 / 3 / 5).
 - Polish passes: replay/slow-mo on the winning bump, more crowd/impact particles, extra synth
   SFX and a music loop, camera orbit on the results screen.
 - Split vendor chunks (Three.js / Rapier) and lazy-load the game once the menu is shown.
-- Responsive/mobile pass and cross-browser testing; persistence for mute and settings.
+- Responsive/mobile pass with touch controls and cross-browser testing; more persisted
+  preferences (e.g. last series length, pad assignments).

@@ -10,6 +10,7 @@ import { InputManager } from './game/InputManager.js';
 import { AudioManager } from './game/AudioManager.js';
 import { UIManager } from './ui/UIManager.js';
 import { Game } from './game/Game.js';
+import { Settings } from './game/Settings.js';
 
 async function boot() {
   const ui = new UIManager(PLAYER_DEFS);
@@ -21,9 +22,10 @@ async function boot() {
     const renderer = new GameRenderer(canvas);
     const physics = new PhysicsWorld(RAPIER);
     const input = new InputManager();
-    const audio = new AudioManager();
+    const settings = new Settings();
+    const audio = new AudioManager(settings.muted);
 
-    const game = new Game({ renderer, physics, input, audio, ui });
+    const game = new Game({ renderer, physics, input, audio, ui, settings });
 
     if (import.meta.env.DEV) {
       window.__BUMPER_BOWL__ = game;

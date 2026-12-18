@@ -414,6 +414,12 @@ button {
   justify-content: center;
 }
 
+.menu-footnotes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .menu-footnote {
   margin: 0;
   font-family: var(--font-pixel);
@@ -422,6 +428,92 @@ button {
   letter-spacing: 0.05em;
   color: rgba(255, 244, 217, 0.62);
   text-shadow: 0 2px 0 rgba(8, 2, 24, 0.8);
+}
+
+.pc-pad,
+.pc-cpu-tag {
+  font-family: var(--font-pixel);
+  font-size: 7px;
+  line-height: 1.4;
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: 4px 5px 3px;
+  box-shadow:
+    0 2px 0 rgba(8, 2, 24, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.pc-pad {
+  background: var(--cyan);
+}
+
+.pc-pad[hidden] {
+  display: none !important;
+}
+
+.pc-cpu-tag {
+  background: var(--pcl);
+}
+
+.player-card.is-bot {
+  background: linear-gradient(180deg, rgba(38, 14, 90, 0.92), rgba(18, 6, 48, 0.92));
+}
+
+.bot-panel {
+  flex: none;
+  width: 120px;
+  height: 78px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(16, 5, 42, 0.72);
+  border: 2px dashed var(--pc);
+  border-radius: 10px;
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.06);
+}
+
+.bot-chip {
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: var(--pc);
+  text-shadow: 0 2px 0 rgba(8, 2, 24, 0.8);
+}
+
+.bot-bars {
+  display: flex;
+  gap: 4px;
+}
+
+.bot-bars i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--pcl);
+  animation: botPulse 0.85s ease-in-out infinite alternate;
+}
+
+.bot-bars i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.bot-bars i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes botPulse {
+  from {
+    opacity: 0.25;
+    transform: scaleY(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1.1);
+  }
 }
 
 /* ==========================================================================
@@ -1374,6 +1466,12 @@ button {
     padding: 10px 14px 10px 18px;
   }
 
+  .bot-panel {
+    width: 106px;
+    height: 69px;
+    gap: 5px;
+  }
+
   .key-grid {
     grid-template-columns: repeat(3, 32px);
     grid-template-rows: repeat(2, 32px);
@@ -1517,6 +1615,11 @@ button {
 }
 
 @media (max-width: 390px) {
+  .bot-panel {
+    width: 99px;
+    height: 65px;
+  }
+
   .key-grid {
     grid-template-columns: repeat(3, 31px);
     grid-template-rows: repeat(2, 31px);

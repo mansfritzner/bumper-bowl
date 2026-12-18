@@ -12,6 +12,9 @@ import { BOOST, CAR, MATCH, PLAYER_DEFS, SIMULATION, getSpawns } from '../src/co
 import { ARENA } from '../src/arena/profile.js';
 import { PlayerManager, computeResult } from '../src/game/PlayerManager.js';
 import { Series } from '../src/game/Series.js';
+import { Settings, SETTINGS_KEY } from '../src/game/Settings.js';
+import { InputManager } from '../src/game/InputManager.js';
+import { AIDriver } from '../src/game/AIDriver.js';
 
 await RAPIER.init();
 const DT = SIMULATION.FIXED_DT;
@@ -376,6 +379,475 @@ for (const count of [3, 4]) {
       series.championId === null &&
       series.roundsPlayed === 0,
     `drawRound=${draw.roundNumber} winRound=${win.roundNumber} round=${series.roundNumber}`,
+  );
+}
+
+// ---- Settings persistence ----------------------------------------------
+
+function makeStorage(initial = {}) {
+  const data = { ...initial };
+  return {
+    data,
+    getItem(key) {
+      return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
+    },
+    setItem(key, value) {
+      data[key] = String(value);
+    },
+  };
+}
+
+{
+  const storage = makeStorage();
+  const settings = new Settings(storage);
+  const defaults = settings.muted === false && settings.mode === 2;
+  settings.setMuted(true);
+  settings.setMode(1);
+  const saved = JSON.parse(storage.data[SETTINGS_KEY]);
+  const reloaded = new Settings(storage);
+  settings.setMode(4);
+  const reloaded2 = new Settings(storage);
+  check(
+    'settings persist mute and selected mode',
+    defaults &&
+      saved.muted === true &&
+      saved.mode === 1 &&
+      reloaded.muted === true &&
+      reloaded.mode === 1 &&
+      reloaded2.muted === true &&
+      reloaded2.mode === 4,
+    `saved=${JSON.stringify(saved)} reloaded=${reloaded2.muted}/${reloaded2.mode}`,
+  );
+}
+{
+  const storage = makeStorage({ [SETTINGS_KEY]: JSON.stringify({ muted: 'yes', mode: 99 }) });
+  const invalid = new Settings(storage);
+  const invalidOk = invalid.muted === false && invalid.mode === 2;
+  storage.setItem(SETTINGS_KEY, '{definitely not json');
+  const corrupt = new Settings(storage);
+  const corruptOk = corrupt.muted === false && corrupt.mode === 2;
+  const throwing = {
+    getItem() {
+      throw new Error('blocked');
+    },
+    setItem() {
+      throw new Error('blocked');
+    },
+  };
+  const blocked = new Settings(throwing);
+  blocked.setMode(3);
+  blocked.setMuted(true);
+  const blockedOk = blocked.mode === 3 && blocked.muted === true;
+  const none = new Settings(null);
+  check(
+    'settings reject corrupt values and survive blocked storage',
+    invalidOk && corruptOk && blockedOk && none.mode === 2 && none.muted === false,
+    `invalid=${invalidOk} corrupt=${corruptOk} blocked=${blockedOk}`,
+  );
+}
+
+// ---- Solo / mode rosters ------------------------------------------------
+
+{
+  const roster = new PlayerManager(PLAYER_DEFS);
+  roster.setMode(1);
+  const spawns = getSpawns(2);
+  const players = roster.players;
+  const solo =
+    roster.mode === 1 &&
+    roster.count === 2 &&
+    players.length === 2 &&
+    players[0].bot === false &&
+    players[1].bot === true &&
+    players[0].spawn.x === spawns[0].x &&
+    players[1].spawn.x === spawns[1].x;
+  const changedTo2 = roster.setMode(2);
+  const duo =
+    changedTo2 &&
+    roster.mode === 2 &&
+    roster.count === 2 &&
+    roster.players.length === 2 &&
+    roster.players.every((player) => player.bot === false);
+  const changedTo4 = roster.setMode(4);
+  const four =
+    changedTo4 &&
+    roster.mode === 4 &&
+    roster.count === 4 &&
+    roster.players.every((player) => player.bot === false);
+  const noChange = roster.setMode(4) === false;
+  const three = roster.setMode(3) && roster.count === 3 && roster.players.length === 3;
+  const series = new Series(MATCH.ROUNDS_TO_WIN, players);
+  const soloWin = series.recordRound({ winnerId: 'p2', isDraw: false });
+  check(
+    'modes 1P vs CPU and 2P-4P rosters',
+    solo && duo && four && noChange && three && soloWin.wins === 1 && soloWin.championId === null,
+    `solo=${solo} duo=${duo} four=${four} noChange=${noChange}`,
+  );
+}
+
+// ---- Input bindings + gamepad support -----------------------------------
+
+{
+  const input = new InputManager({ getGamepads: () => null });
+  for (const def of PLAYER_DEFS) input.addPlayer(def.index, def.controls);
+
+  const press = (...codes) => {
+    input.down.clear();
+    for (const code of codes) input.down.add(code);
+  };
+  press('KeyT');
+  const tfghUp = input.getPlayerInput(3);
+  press('KeyG');
+  const tfghDown = input.getPlayerInput(3);
+  press('KeyF');
+  const tfghLeft = input.getPlayerInput(3);
+  press('KeyH');
+  const tfghRight = input.getPlayerInput(3);
+  press('Digit8');
+  const rowUp = input.getPlayerInput(3);
+  press('Digit5');
+  const rowDown = input.getPlayerInput(3);
+  press('Digit4');
+  const rowLeft = input.getPlayerInput(3);
+  press('Digit6');
+  const rowRight = input.getPlayerInput(3);
+  press('Numpad8');
+  const padUp = input.getPlayerInput(3);
+  press('Numpad5');
+  const padDown = input.getPlayerInput(3);
+  press('Numpad4');
+  const padLeft = input.getPlayerInput(3);
+  press('Numpad6');
+  const padRight = input.getPlayerInput(3);
+  press('KeyW', 'KeyD', 'ArrowUp', 'KeyI');
+  const allTogether =
+    input.getPlayerInput(0).throttle === 1 &&
+    input.getPlayerInput(0).steer === 1 &&
+    input.getPlayerInput(1).throttle === 1 &&
+    input.getPlayerInput(2).throttle === 1;
+  check(
+    'P4 alternate keys (TFGH, row digits, numpad) read simultaneously',
+    tfghUp.throttle === 1 &&
+      tfghDown.throttle === -1 &&
+      tfghLeft.steer === -1 &&
+      tfghRight.steer === 1 &&
+      rowUp.throttle === 1 &&
+      rowDown.throttle === -1 &&
+      rowLeft.steer === -1 &&
+      rowRight.steer === 1 &&
+      padUp.throttle === 1 &&
+      padDown.throttle === -1 &&
+      padLeft.steer === -1 &&
+      padRight.steer === 1 &&
+      allTogether,
+    `tfgh=${tfghUp.throttle}/${tfghDown.throttle}/${tfghLeft.steer}/${tfghRight.steer} row=${rowUp.throttle}/${rowRight.steer} numpad=${padUp.throttle}/${padLeft.steer} all=${allTogether}`,
+  );
+}
+
+function makePad(index, id = `pad-${index}`) {
+  return {
+    index,
+    id,
+    connected: true,
+    mapping: 'standard',
+    axes: [0, 0, 0, 0],
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+  };
+}
+
+function setBtn(pad, button, value) {
+  pad.buttons[button] = { pressed: value > 0.5, value };
+}
+
+{
+  let pads = [];
+  const input = new InputManager({ getGamepads: () => pads });
+  for (const def of PLAYER_DEFS) input.addPlayer(def.index, def.controls);
+  const noPads = input.pollGamepads() === false;
+
+  const padB = makePad(3, 'pad-B');
+  const padA = makePad(1, 'pad-A');
+  pads = [null, padA, null, padB];
+  const firstPoll = input.pollGamepads();
+  const assignments = input.getPadAssignments();
+  const assignedInOrder =
+    assignments[0] === 1 && assignments[1] === 3 && assignments[2] === null && assignments[3] === null;
+
+  // padA drives P1; padB is isolated to P2.
+  padA.axes[0] = 0.8;
+  padA.axes[1] = -0.6;
+  input.pollGamepads();
+  const stick = input.getPlayerInput(0);
+  setBtn(padA, 0, 1);
+  padA.axes[0] = 0;
+  padA.axes[1] = 0;
+  input.pollGamepads();
+  const btnA = input.getPlayerInput(0);
+  setBtn(padA, 0, 0);
+  setBtn(padA, 1, 1);
+  input.pollGamepads();
+  const btnB = input.getPlayerInput(0);
+  setBtn(padA, 1, 0);
+  setBtn(padA, 7, 0.7);
+  input.pollGamepads();
+  const triggerRT = input.getPlayerInput(0);
+  setBtn(padA, 7, 0);
+  setBtn(padA, 6, 0.9);
+  input.pollGamepads();
+  const triggerLT = input.getPlayerInput(0);
+  setBtn(padA, 6, 0);
+  setBtn(padA, 15, 1);
+  input.pollGamepads();
+  const dpadRight = input.getPlayerInput(0);
+  setBtn(padA, 15, 0);
+  setBtn(padA, 14, 1);
+  input.pollGamepads();
+  const dpadLeft = input.getPlayerInput(0);
+  setBtn(padA, 14, 0);
+  padA.axes[0] = 0.12;
+  padA.axes[1] = -0.15;
+  input.pollGamepads();
+  const deadzone = input.getPlayerInput(0);
+
+  setBtn(padB, 0, 1);
+  input.pollGamepads();
+  const p2 = input.getPlayerInput(1);
+  const p1Idle = input.getPlayerInput(0);
+
+  padA.axes[0] = 0.6;
+  input.down.add('KeyS');
+  input.pollGamepads();
+  const merged = input.getPlayerInput(0);
+  input.down.clear();
+
+  check(
+    'gamepads auto-assign in order, map standard controls and merge with keys',
+    noPads &&
+      firstPoll &&
+      assignedInOrder &&
+      Math.abs(stick.steer - (0.8 - 0.22) / 0.78) < 0.01 &&
+      Math.abs(stick.throttle - (0.6 - 0.22) / 0.78) < 0.01 &&
+      btnA.throttle === 1 &&
+      btnB.throttle === -1 &&
+      Math.abs(triggerRT.throttle - 0.7) < 0.001 &&
+      Math.abs(triggerLT.throttle + 0.9) < 0.001 &&
+      dpadRight.steer === 1 &&
+      dpadLeft.steer === -1 &&
+      deadzone.throttle === 0 &&
+      deadzone.steer === 0 &&
+      p2.throttle === 1 &&
+      p1Idle.throttle === 0 &&
+      p1Idle.steer === 0 &&
+      merged.throttle === -1 &&
+      merged.steer > 0.4 &&
+      merged.steer < 0.55,
+    `assign=${JSON.stringify(assignments)} stick=${stick.throttle.toFixed(2)}/${stick.steer.toFixed(2)} merged=${merged.throttle.toFixed(2)}/${merged.steer.toFixed(2)}`,
+  );
+}
+{
+  let pads = [];
+  const input = new InputManager({ getGamepads: () => pads });
+  for (const def of PLAYER_DEFS) input.addPlayer(def.index, def.controls);
+
+  const p0 = makePad(0, 'pad-0');
+  setBtn(p0, 0, 1); // Held on connection: must not fire a confirm edge.
+  pads = [p0];
+  input.pollGamepads();
+  const noInitialEdge = !input.wasPressed('GamepadA') && !input.wasPressed('GamepadStart');
+  setBtn(p0, 0, 0);
+  input.pollGamepads();
+  input.endFrame();
+  setBtn(p0, 0, 1);
+  input.pollGamepads();
+  const edgeA = input.wasPressed('GamepadA') && !input.wasPressed('GamepadStart');
+  input.endFrame();
+  input.pollGamepads();
+  const noRepeatEdge = !input.wasPressed('GamepadA');
+  setBtn(p0, 0, 0);
+  input.pollGamepads();
+  setBtn(p0, 9, 1);
+  input.pollGamepads();
+  const edgeStart = input.wasPressed('GamepadStart');
+  input.endFrame();
+
+  pads = [null];
+  const changedOnDisconnect = input.pollGamepads();
+  const freed = input.getPadAssignments().every((slot) => slot === null);
+
+  const p2 = makePad(2, 'pad-2');
+  pads = [p0, null, p2];
+  input.pollGamepads();
+  const reconnected = input.getPadAssignments();
+  const restored = reconnected[0] === 0 && reconnected[1] === 2;
+
+  // Extra pads beyond four players are ignored safely.
+  pads = [p0, p2, makePad(3, 'pad-3'), makePad(4, 'pad-4'), makePad(5, 'pad-5')];
+  const extraPoll = input.pollGamepads();
+  const fiveOk = extraPoll && input.getPadAssignments().every((slot) => slot !== null);
+
+  check(
+    'gamepad confirm edges, disconnect/reconnect and 4-pad cap',
+    noInitialEdge && edgeA && noRepeatEdge && edgeStart && changedOnDisconnect && freed && restored && fiveOk,
+    `edgeA=${edgeA} edgeStart=${edgeStart} freed=${freed} restored=${JSON.stringify(reconnected)} cap=${fiveOk}`,
+  );
+}
+
+// ---- AI driver ----------------------------------------------------------
+
+function runAIScenario({
+  count = 2,
+  seconds = 10,
+  aiIndices = [1],
+  seed = 1,
+  human = null,
+  spawns = null,
+  onStep = null,
+}) {
+  const { physics, cars } = createWorld(count);
+  if (spawns) {
+    for (let i = 0; i < spawns.length; i++) {
+      if (spawns[i]) cars[i].reset(spawns[i].x, spawns[i].z, spawns[i].yaw);
+    }
+  }
+  const ais = new Map(aiIndices.map((i) => [i, new AIDriver(undefined, seed + i * 101)]));
+  const outAt = cars.map(() => null);
+  const boosts = cars.map(() => 0);
+  const modes = new Set();
+  let impacts = 0;
+  const steps = Math.round(seconds / DT);
+
+  for (let stepIndex = 0; stepIndex < steps; stepIndex++) {
+    const alive = cars.map((c, i) => !c.eliminated && !isOut(c));
+    const inputs = cars.map((car, i) => {
+      if (car.eliminated) return null;
+      if (ais.has(i) && alive[i]) {
+        const rivals = cars.filter((c, j) => j !== i && alive[j]);
+        const driver = ais.get(i);
+        const input = driver.update(DT, car, rivals);
+        modes.add(driver.mode);
+        return input;
+      }
+      if (human && i === 0 && alive[i]) return human(car, cars, stepIndex);
+      return NO_INPUT;
+    });
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i];
+      car.step(DT, car.eliminated ? null : inputs[i] ?? HOLD_INPUT);
+      if (car.consumeBoost()) boosts[i] += 1;
+    }
+    for (const car of cars) car.capturePrevVelocity();
+    const contacts = physics.step();
+    for (const contact of contacts) {
+      const a = cars.find((c) => c.id === contact.a);
+      const b = cars.find((c) => c.id === contact.b);
+      if (!a || !b || a.eliminated || b.eliminated) continue;
+      const hit = physics.resolveCarImpact(a, b, CAR.bumperRestitution);
+      if (hit) impacts += 1;
+    }
+    for (let i = 0; i < cars.length; i++) {
+      if (outAt[i] === null && isOut(cars[i])) {
+        outAt[i] = (stepIndex + 1) * DT;
+        cars[i].eliminate();
+      }
+    }
+    onStep?.(stepIndex, cars, ais, outAt);
+  }
+  return { cars, ais, outAt, boosts, modes, impacts };
+}
+
+{
+  const run = runAIScenario({ count: 2, seconds: 8, aiIndices: [1], seed: 1 });
+  const driver = run.ais.get(1);
+  const dummyOut = run.outAt[0] !== null;
+  check(
+    'AI hunts the centre boost and attacks the nearest rival',
+    run.boosts[1] >= 1 &&
+      driver.boostUses >= 1 &&
+      run.modes.has('charge') &&
+      run.modes.has('strike') &&
+      run.impacts >= 1 &&
+      run.outAt[1] === null,
+    `boosts=${run.boosts[1]} impacts=${run.impacts} modes=${[...run.modes].join(',')} dummyOut=${dummyOut ? run.outAt[0].toFixed(2) + 's' : '-' } aiOut=${run.outAt[1] ?? '-'}`,
+  );
+}
+{
+  let knockouts = 0;
+  let selfOuts = 0;
+  const details = [];
+  for (const seed of [1, 2, 4, 5]) {
+    const run = runAIScenario({ count: 2, seconds: 10, aiIndices: [1], seed });
+    if (run.outAt[0] !== null && run.outAt[1] === null) knockouts += 1;
+    if (run.outAt[1] !== null) selfOuts += 1;
+    details.push(run.outAt[0] === null ? '-' : run.outAt[0].toFixed(1));
+  }
+  const p4 = runAIScenario({ count: 4, seconds: 20, aiIndices: [3], seed: 1 });
+  const p4DummiesOut = p4.outAt.slice(0, 3).filter((t) => t !== null).length;
+  check(
+    'AI knocks passive rivals out while staying in the bowl',
+    knockouts >= 3 && selfOuts === 0 && p4DummiesOut >= 1 && p4.outAt[3] === null,
+    `2P=${details.join('/')} knockouts=${knockouts} selfOuts=${selfOuts} 4P dummiesOut=${p4DummiesOut} aiOut=${p4.outAt[3] ?? '-'}`,
+  );
+}
+{
+  const rimSpawn = { x: 15.5, z: 0, yaw: Math.PI / 2 }; // Near the rim, facing straight out.
+  let survived = 0;
+  let earlyOrbit = 0;
+  for (const seed of [1, 2, 3]) {
+    let orbited = false;
+    const run = runAIScenario({
+      count: 2,
+      seconds: 6,
+      aiIndices: [1],
+      seed,
+      spawns: [getSpawns(2)[0], rimSpawn],
+      onStep(stepIndex, cars, ais) {
+        if (stepIndex === 6) {
+          const driver = ais.get(1);
+          orbited = driver.evading && driver.mode === 'orbit';
+        }
+      },
+    });
+    if (run.outAt[1] === null) survived += 1;
+    if (orbited) earlyOrbit += 1;
+  }
+  check(
+    'AI steers inward and survives when spawned near the rim facing out',
+    survived === 3 && earlyOrbit === 3,
+    `survived=${survived}/3 orbit=${earlyOrbit}/3`,
+  );
+}
+{
+  // A simple human pursuer (aims at the AI, full throttle, backs off near the
+  // rim) should be able to win rounds: the bot is meant to be beatable.
+  const pursuit = (car, cars) => {
+    const rival = cars[1];
+    if (rival.eliminated) return NO_INPUT;
+    const p = car.getPosition();
+    const rp = rival.getPosition();
+    const rv = rival.getVelocity();
+    const targetYaw = Math.atan2(rp.x + rv.x * 0.25 - p.x, rp.z + rv.z * 0.25 - p.z);
+    let err = targetYaw - car.yaw;
+    while (err > Math.PI) err -= Math.PI * 2;
+    while (err < -Math.PI) err += Math.PI * 2;
+    const steer = Math.max(-1, Math.min(1, -err * 3));
+    const r = Math.hypot(p.x, p.z);
+    const ux = r > 0 ? p.x / r : 0;
+    const uz = r > 0 ? p.z / r : 0;
+    const v = car.getVelocity();
+    const vOut = v.x * ux + v.z * uz;
+    return { throttle: r > 12 && vOut > 2 ? 0.2 : 1, steer };
+  };
+  let humanWins = 0;
+  const detail = [];
+  for (const seed of [4, 5]) {
+    const run = runAIScenario({ count: 2, seconds: 24, aiIndices: [1], seed, human: pursuit });
+    if (run.outAt[1] !== null && run.outAt[0] === null) humanWins += 1;
+    detail.push(run.outAt[1] === null ? '-' : run.outAt[1].toFixed(1));
+  }
+  check(
+    'AI is beatable by an aggressive human-style pursuer',
+    humanWins >= 1,
+    `humanWins=${humanWins}/2 aiOutAt=${detail.join('/')}`,
   );
 }
 
